@@ -29,6 +29,9 @@ static struct {
     int width, height;
     int insets[4];
     bool editing, ready, attached;
+    bool applied[TL_COUNT];
+    bool flush;
+    int queue_save, queue_load;
     int selected;
     int tier;
     float render_scale;
@@ -139,14 +142,10 @@ void AliceTouchReleaseAll(void) {
     for (int i = 0; i < MAX_POINTERS; ++i) touch.pointers[i] = (pointer_t){-1, 0, 0, 0, 0, false};
     touch.move[0] = touch.move[1] = touch.look[0] = touch.look[1] = 0;
     touch.pending_look[0] = touch.pending_look[1] = 0;
+    // The next frame pushes zeroed axes and released buttons, wherever this
+    // was called from.
+    touch.flush = true;
     unlock();
-    if (touch.attached) {
-        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFTX, 0);
-        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFTY, 0);
-        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_RIGHTX, 0);
-        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_RIGHTY, 0);
-        SDL_UpdateJoysticks();
-    }
 }
 
 static float half_extent(int control) {
@@ -272,33 +271,60 @@ void AliceTouchEvent(int action, int pointer, float x, float y) {
     unlock();
 }
 
+// The overlay runs on the UI thread; SDL's virtual joystick and the engine's
+// command buffer belong to the engine thread. press() therefore only records
+// the new state (and any one-shot command), and AliceTouchFrame() applies it
+// once per frame. That keeps the gesture layer free of thread assumptions and
+// costs no more than a frame of latency on the buttons.
 static void press(int control, bool down) {
     if (control < 0 || control >= TL_COUNT) return;
     if (touch.pressed[control] == down) return;
     touch.pressed[control] = down;
-    if (!touch.attached) return;
-    switch (control) {
-    case TL_JUMP: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_SOUTH, down); break;
-    case TL_USE: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_EAST, down); break;
-    case TL_PAUSE: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_START, down); break;
-    case TL_CAT: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_BACK, down); break;
-    case TL_PREV_ITEM: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, down); break;
-    case TL_NEXT_ITEM: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, down); break;
-    case TL_ATTACK:
-        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, down ? 32767 : 0);
-        break;
-    case TL_SECONDARY:
-        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, down ? 32767 : 0);
-        break;
-    case TL_QUICKSAVE:
-        if (down) Cbuf_AddText("savegame quicksave\n");
-        break;
-    case TL_QUICKLOAD:
-        if (down) Cbuf_AddText("loadgame quicksave\n");
-        break;
-    default: break;
+    if (!down) return;
+    if (control == TL_QUICKSAVE) ++touch.queue_save;
+    else if (control == TL_QUICKLOAD) ++touch.queue_load;
+}
+
+static void apply_pad(void) {
+    if (!touch.attached || !touch.pad) return;
+    bool changed = touch.flush;
+    touch.flush = false;
+    for (int control = 0; control < TL_COUNT; ++control) {
+        if (touch.applied[control] == touch.pressed[control]) continue;
+        bool down = touch.pressed[control];
+        touch.applied[control] = down;
+        changed = true;
+        switch (control) {
+        case TL_JUMP: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_SOUTH, down); break;
+        case TL_USE: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_EAST, down); break;
+        case TL_PAUSE: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_START, down); break;
+        case TL_CAT: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_BACK, down); break;
+        case TL_PREV_ITEM: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, down); break;
+        case TL_NEXT_ITEM: SDL_SetJoystickVirtualButton(touch.pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, down); break;
+        case TL_ATTACK:
+            SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, down ? 32767 : 0);
+            break;
+        case TL_SECONDARY:
+            SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, down ? 32767 : 0);
+            break;
+        default:
+            // The sticks are continuous and are written every frame below;
+            // quick save and load are console commands, not pad buttons.
+            break;
+        }
     }
-    SDL_UpdateJoysticks();
+    static Sint16 last[4] = {-32768, -32768, -32768, -32768};
+    Sint16 axes[4] = {
+        (Sint16)(touch.move[0] * 32767), (Sint16)(-touch.move[1] * 32767),
+        (Sint16)(touch.look[0] * 32767), (Sint16)(-touch.look[1] * 32767),
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (axes[i] == last[i]) continue;
+        last[i] = axes[i];
+        changed = true;
+        SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFTX + i, axes[i]);
+    }
+    if (changed) SDL_UpdateJoysticks();
 }
 
 void AliceTouchFrame(void) {
@@ -336,13 +362,13 @@ void AliceTouchFrame(void) {
     // Small blend keeps the axis continuous instead of stepping per frame.
     touch.look[0] += (look_target[0] - touch.look[0]) * 0.7f;
     touch.look[1] += (look_target[1] - touch.look[1]) * 0.7f;
+    int saves = touch.queue_save, loads = touch.queue_load;
+    touch.queue_save = touch.queue_load = 0;
     unlock();
-    if (!touch.attached) return;
-    SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFTX, (Sint16)(touch.move[0] * 32767));
-    SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_LEFTY, (Sint16)(-touch.move[1] * 32767));
-    SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_RIGHTX, (Sint16)(touch.look[0] * 32767));
-    SDL_SetJoystickVirtualAxis(touch.pad, SDL_GAMEPAD_AXIS_RIGHTY, (Sint16)(-touch.look[1] * 32767));
-    SDL_UpdateJoysticks();
+    // Console commands run on the engine thread, in frame order.
+    for (int i = 0; i < saves; ++i) Cbuf_AddText("savegame quicksave\n");
+    for (int i = 0; i < loads; ++i) Cbuf_AddText("loadgame quicksave\n");
+    apply_pad();
 }
 
 int AliceTouchSnapshot(float *out, int capacity) {

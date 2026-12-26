@@ -73,10 +73,6 @@ void GLimp_Init(void) {
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-    // The surface is ours alone; keep the buffer we are about to draw into
-    // when the system hands it back after a pause.
-    SDL_SetHint(SDL_HINT_VIDEO_WINDOW_SHARE_PIXEL_FORMAT, "1");
-
     int index = DisplayModes();
     resolution_t mode = g_ValidResolutions[index];
     (void)mode;
