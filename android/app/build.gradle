@@ -25,13 +25,19 @@ android {
         versionCode 1
         versionName '0.1.0'
         resourceConfigurations += ['en']
+        ndk {
+            // Both ARM ABIs by default: 32-bit phones stay supported and a
+            // single APK installs everywhere. x86 is available through
+            // -PaliceAbis for emulator testing.
+            abiFilters(*abiList)
+        }
         externalNativeBuild {
             cmake {
-                // The port is C and C++98; the static libc++ keeps the two game
-                // modules independent of a shared runtime inside the APK.
-                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-21'
-                targets 'alice', 'game', 'client'
-                abiFilters(*abiList)
+                // The engine and both game modules are C++98 and load into the
+                // same process, so they share one libc++ like the desktop
+                // build does instead of carrying a runtime each.
+                arguments '-DANDROID_STL=c++_shared'
+                targets 'alice', 'game', 'client' 
             }
         }
     }
@@ -62,7 +68,7 @@ android {
         }
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             // Game and client modules are dlopen()ed from the native library
             // directory, so they must be real files in the APK.

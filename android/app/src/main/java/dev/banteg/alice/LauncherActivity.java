@@ -215,10 +215,20 @@ public class LauncherActivity extends Activity {
             play.setAlpha(1f);
         } else {
             dataStatus.setText(GameData.describe(dataDir) + " · incomplete\nMissing: "
-                    + String.join(", ", missing));
+                    + join(missing, ", "));
             play.setEnabled(false);
             play.setAlpha(0.45f);
         }
+    }
+
+    // String.join() is API 26; the launcher supports API 21.
+    private static String join(List<String> values, String separator) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) text.append(separator);
+            text.append(values.get(i));
+        }
+        return text.toString();
     }
 
     private static String megabytes(long bytes) {
@@ -305,7 +315,7 @@ public class LauncherActivity extends Activity {
                 });
                 List<String> missing = GameData.missing(target);
                 ok = missing.isEmpty();
-                if (!ok) error = "Missing: " + String.join(", ", missing);
+                if (!ok) error = "Missing: " + join(missing, ", ");
             } catch (IOException e) {
                 error = e.getMessage();
             } catch (RuntimeException e) {
@@ -349,7 +359,7 @@ public class LauncherActivity extends Activity {
         } else {
             new AlertDialog.Builder(this)
                     .setTitle("Game data is incomplete")
-                    .setMessage("Missing:\n" + String.join("\n", missing))
+                    .setMessage("Missing:\n" + join(missing, "\n"))
                     .setPositiveButton("OK", null)
                     .show();
         }
