@@ -154,15 +154,16 @@ jobs:
                 list="$symbols/lib/$abi/libalice.so"
                 if [ -f "$list" ]; then
                   names=$("$NM" -D --defined-only "$list" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')
-                  # gl4es is linked into libalice.so for the gl4es backend and
-                  # exports the fixed-function entry points the renderer calls;
-                  # the shim keeps them internal, so this also proves which
-                  # backend the APK carries.
+                  # Which backend the APK carries has to survive stripping and
+                  # the hidden visibility both implementations use, so look for
+                  # a string literal instead of a symbol: gl4es stamps its own
+                  # name in, and "Bad texture number" only exists in the shim.
                   if [ "${{ matrix.backend }}" = gl4es ]; then
-                    for symbol in glBegin glVertex3f glMatrixMode; do
-                      echo "$names" | grep -qx "$symbol" \
-                        || note "$apk: libalice.so ($abi) is missing gl4es ($symbol)"
-                    done
+                    grep -aq "gl4es" "$list" \
+                      || note "$apk: libalice.so ($abi) was not built with gl4es"
+                  else
+                    grep -aq "Bad texture number" "$list" \
+                      || note "$apk: libalice.so ($abi) is missing the ES 2.0 shim"
                   fi
                   for symbol in SDL_main \
                                 Java_dev_banteg_alice_NativeBridge_controlLabel \
