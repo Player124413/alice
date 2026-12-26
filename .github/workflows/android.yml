@@ -94,6 +94,7 @@ jobs:
         run: |
           set -o pipefail
           AAPT2="$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2"
+          NM=$(ls "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-nm 2>/dev/null | head -1)
           fail=0
           note() { echo "::error title=APK check::$1"; fail=1; }
 
@@ -128,6 +129,35 @@ jobs:
             for abi in armeabi-v7a arm64-v8a; do
               echo "$badging" | grep -q "'$abi'" || note "$apk: native-code lacks $abi"
             done
+            # The APK can carry a library that loads but exports nothing, which
+            # is what a missing JNI entry point and a hidden module entry look
+            # like on the device: UnsatisfiedLinkError from a lifecycle callback.
+            if [ -n "$NM" ]; then
+              symbols=$(mktemp -d)
+              unzip -o -q "$apk" 'lib/*/*.so' -d "$symbols"
+              for abi in armeabi-v7a arm64-v8a; do
+                for want in \
+                  "alice:SDL_main" \
+                  "alice:Java_dev_banteg_alice_NativeBridge_controlLabel" \
+                  "alice:Java_dev_banteg_alice_NativeBridge_pointer" \
+                  "alice:Java_dev_banteg_alice_NativeBridge_snapshot" \
+                  "SDL3:Java_org_libsdl_app_SDLActivity_nativeRunMain" \
+                  "game:GetGameAPI" \
+                  "client:GetCGameAPI"; do
+                  so="$symbols/lib/$abi/lib${want%%:*}.so"
+                  symbol=${want##*:}
+                  [ -f "$so" ] || { note "$apk: no $so"; continue; }
+                  if ! "$NM" -D --defined-only "$so" 2>/dev/null | awk '{print $NF}' \
+                       | grep -qx "$symbol"; then
+                    note "$apk: lib${want%%:*}.so ($abi) does not export $symbol"
+                  fi
+                done
+              done
+              rm -rf "$symbols"
+            else
+              note "llvm-nm not found, cannot check the native exports"
+            fi
+
             if echo "$badging" | grep -q 'application-debuggable'; then dbg=1; else dbg=0; fi
             case "$apk" in
               *debug*)   [ "$dbg" = 1 ] || note "$apk: debug build is not debuggable" ;;

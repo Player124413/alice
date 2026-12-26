@@ -70,7 +70,9 @@ The launcher shows `crash.txt` as soon as it comes back to the front after a fai
 
 The layout decision is plain Java and [`DataLayoutTest`](android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java) covers it with `just android-jvm-test` (or `gradle testDebugUnitTest`); CI runs it before the NDK build.
 
-Two build details are easy to break:
+Three build details are easy to break:
+
+- Every `NativeBridge` method needs a C entry point named `Java_dev_banteg_alice_NativeBridge_<method>`, which the file spells through the `BRIDGE(fn)` macro. Writing `BRIDGE_fn` instead compiles and links fine and leaves a symbol nobody looks up, so the overlay dies in `onResume` with `UnsatisfiedLinkError`; `tests/test_android.py` compares the Java declarations against the C entry points, and CI checks the exports with `llvm-nm` inside the built APK.
 
 - SDL must be a shared library and `getLibraries()` must list `SDL3` **before** the app library. `SDLActivity` dlopens the last entry and looks for `SDL_main` there, while the JNI glue lives in `libSDL3.so`.
 - Game and client stay separate shared objects resolved from `nativeLibraryDir` (passed as `--library-dir`), so `useLegacyPackaging` must stay `true` and the files must be extracted from the APK.

@@ -51,6 +51,11 @@ final class CrashLog {
         });
     }
 
+    /** Records a failure the caller already produced a message for. */
+    static void record(Context context, String text) {
+        append(context, text);
+    }
+
     private static void append(Context context, String text) {
         File file = crashFile(context);
         File parent = file.getParentFile();

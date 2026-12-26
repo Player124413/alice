@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.Toast;
 import android.widget.FrameLayout;
 
 import org.libsdl.app.SDLActivity;
@@ -112,6 +113,14 @@ public class AliceActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!NativeBridge.loaded()) {
+            // Return to the launcher, which shows the recorded reason, instead
+            // of throwing UnsatisfiedLinkError out of a lifecycle callback.
+            CrashLog.record(this, "Native library failed to load\n" + NativeBridge.loadError());
+            Toast.makeText(this, "Native library failed to load", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         applyImmersiveMode();
         if (overlay != null) {
             if (!overlayStarted) {

@@ -151,6 +151,52 @@ class AndroidBuildShapeTests(unittest.TestCase):
         for sig in ("SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGABRT"):
             self.assertIn(sig, native)
 
+    def test_every_native_method_has_its_jni_symbol(self):
+        """Java's NativeBridge and the C entry points have to agree by name.
+
+        The symbols live behind the BRIDGE(fn) macro; written as BRIDGE_fn the
+        macro never expands, the build still succeeds, and the device fails at
+        the first call with UnsatisfiedLinkError. That is exactly how the overlay
+        used to die in onResume.
+        """
+        bridge = (
+            ROOT / "android/app/src/main/java/dev/banteg/alice/NativeBridge.java"
+        ).read_text()
+        native = (ROOT / "native/android/alice_android.c").read_text()
+        names = re.findall(r"public static native [\w\[\]]+ (\w+)\(", bridge)
+        self.assertGreaterEqual(len(names), 19)
+        self.assertNotIn("BRIDGE_", native)
+        for name in names:
+            self.assertRegex(
+                native,
+                r"JNIEXPORT ALICE_EXPORT [\w \*]+JNICALL BRIDGE\(" + name + r"\)",
+                name,
+            )
+        self.assertIn("controlLabel(0)", bridge)
+        self.assertIn('System.loadLibrary("alice")', bridge)
+
+    def test_the_overlay_never_calls_a_missing_library(self):
+        overlay = (
+            ROOT / "android/app/src/main/java/dev/banteg/alice/TouchOverlayView.java"
+        ).read_text()
+        self.assertGreaterEqual(overlay.count("NativeBridge.loaded()"), 5)
+        activity = (
+            ROOT / "android/app/src/main/java/dev/banteg/alice/AliceActivity.java"
+        ).read_text()
+        self.assertIn("NativeBridge.loaded()", activity)
+        self.assertIn("finish()", activity)
+
+    def test_ci_checks_the_native_exports(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text()
+        self.assertIn("llvm-nm", workflow)
+        for symbol in (
+            "Java_dev_banteg_alice_NativeBridge_controlLabel",
+            "SDL_main",
+            "GetGameAPI",
+            "GetCGameAPI",
+        ):
+            self.assertIn(symbol, workflow)
+
     def test_manifest_requires_no_network_permission(self):
         manifest = (ROOT / "android/app/src/main/AndroidManifest.xml").read_text()
         self.assertNotIn("android.permission.INTERNET", manifest)

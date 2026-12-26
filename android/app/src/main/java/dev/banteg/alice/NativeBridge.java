@@ -8,6 +8,38 @@ package dev.banteg.alice;
 public final class NativeBridge {
     private NativeBridge() {}
 
+    /**
+     * Loading the libraries here, not only through SDLActivity, keeps the
+     * failure in one place with a message we can show: when the native half is
+     * missing, every JNI call would otherwise throw UnsatisfiedLinkError from
+     * a paint or resume callback, which reads as a crash with no explanation.
+     * SDL has to come first, because libalice.so links against it.
+     */
+    private static final String LOAD_ERROR = load();
+
+    private static String load() {
+        try {
+            System.loadLibrary("SDL3");
+            System.loadLibrary("alice");
+            // A loaded library is not enough: the JNI entry points have to be
+            // exported too. One label lookup proves the table resolves before
+            // the overlay starts calling into it from onDraw and onResume.
+            controlLabel(0);
+            return "";
+        } catch (UnsatisfiedLinkError error) {
+            return error.getMessage() == null ? error.toString() : error.getMessage();
+        }
+    }
+
+    /** Empty when the native half is usable. */
+    static String loadError() {
+        return LOAD_ERROR;
+    }
+
+    static boolean loaded() {
+        return LOAD_ERROR.isEmpty();
+    }
+
     /** Pointer actions, matching touch.h. */
     public static final int DOWN = 0;
     public static final int MOVE = 1;
