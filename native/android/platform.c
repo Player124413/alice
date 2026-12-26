@@ -41,8 +41,13 @@ void AliceAndroidHints(void) {
     // desktop focus rules, and let audio keep running while a system dialog
     // holds the focus (the engine pauses gameplay through its own pause key).
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
-    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "0");
+    // Block the native thread while the activity is paused: the drawable is
+    // gone at that point, and this is also what stops the game from burning
+    // battery in the background.
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "1");
+    // Trap the system back gesture and deliver it as Escape, so it opens the
+    // pause menu instead of killing the process mid-level.
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     // Name the stream so recording and volume screens show the game rather
     // than the app's package name.
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_NAME, "Alice");

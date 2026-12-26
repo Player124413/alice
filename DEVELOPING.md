@@ -38,7 +38,7 @@ For a layout check without starting the game, use `build/port/alice --check-data
 
 ## Build the Android app
 
-The Android build produces one APK for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) devices. It needs a JDK 17, Android SDK 35, NDK 28.2.13676358, CMake and Ninja, plus Python 3.13 for the stager. Point `ANDROID_HOME` at the SDK and put its `cmake` and `ninja` on the path, for example with `sdkmanager` and Android Studio's bundled tools.
+The Android build produces one APK for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) devices. It needs a JDK 17, Gradle 8.11, Android SDK 35, NDK 28.2.13676358, CMake and Ninja, plus Python 3.13 for the stager. The repository does not carry a Gradle wrapper binary: open `android/` in Android Studio, or run `gradle wrapper` once, if you prefer `./gradlew`. Point `ANDROID_HOME` at the SDK and put its `cmake` and `ninja` on the path, for example with `sdkmanager` and Android Studio's bundled tools.
 
 ```sh
 export ANDROID_HOME="$HOME/Android/Sdk"
