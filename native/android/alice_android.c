@@ -18,6 +18,10 @@
 
 #define BRIDGE(fn) Java_dev_banteg_alice_NativeBridge_##fn
 
+// video.c owns the renderer counters; the JNI layer only formats them for the
+// overlay (see AliceAndroidRenderStats).
+const char *AliceAndroidRenderStats(void);
+
 static void copy_string(JNIEnv *env, jstring value, char *out, size_t size) {
     out[0] = 0;
     if (!value) return;
@@ -136,6 +140,14 @@ JNIEXPORT ALICE_EXPORT jstring JNICALL BRIDGE(controlLabel)(JNIEnv *env, jclass 
     (void)type;
     if (control < 0 || control >= TL_COUNT) return NULL;
     return (*env)->NewStringUTF(env, tl_control_label(control));
+}
+
+// What the renderer has actually submitted this run, so a screenshot of the
+// overlay carries the numbers that tell "the engine draws nothing" from "the
+// engine draws and the picture is lost".
+JNIEXPORT ALICE_EXPORT jstring JNICALL BRIDGE(renderStats)(JNIEnv *env, jclass type) {
+    (void)type;
+    return (*env)->NewStringUTF(env, AliceAndroidRenderStats());
 }
 
 JNIEXPORT ALICE_EXPORT jfloat JNICALL BRIDGE(renderScale)(JNIEnv *env, jclass type) {

@@ -17,8 +17,10 @@
 #include "host.h"
 #include <SDL3/SDL.h>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <unwind.h>
 #include <unistd.h>
 
 // Set from the hidden --library-dir switch that AliceActivity passes through
@@ -144,6 +146,48 @@ static size_t put_unsigned(char *out, size_t at, unsigned long value, int base) 
     return at;
 }
 
+// A signal number and an address say nothing about where the process died.
+// The unwinder is the only thing available inside a handler that names the
+// frame, and dladdr turns a return address into a symbol when the library kept
+// its dynamic symbols. Both are called on the crashing thread, so the trace is
+// exactly the stack that faulted.
+typedef struct {
+    char *out;
+    size_t at, size;
+    int frames;
+} trace_t;
+
+static _Unwind_Reason_Code trace_frame(struct _Unwind_Context *context, void *argument) {
+    trace_t *trace = argument;
+    if (trace->frames >= 24 || trace->at + 96 >= trace->size) return _URC_END_OF_STACK;
+    uintptr_t address = (uintptr_t)_Unwind_GetIP(context);
+    if (!address) return _URC_NO_REASON;
+    ++trace->frames;
+    trace->at = put_text(trace->out, trace->at, "\n  #");
+    trace->at = put_unsigned(trace->out, trace->at, (unsigned long)(trace->frames - 1), 10);
+    trace->at = put_text(trace->out, trace->at, " 0x");
+    trace->at = put_unsigned(trace->out, trace->at, (unsigned long)address, 16);
+    Dl_info info;
+    if (dladdr((void *)address, &info) && info.dli_sname) {
+        trace->at = put_text(trace->out, trace->at, " ");
+        trace->at = put_text(trace->out, trace->at, info.dli_sname);
+        if (info.dli_fname) {
+            const char *base = info.dli_fname;
+            for (const char *p = base; *p; ++p) if (*p == '/') base = p + 1;
+            trace->at = put_text(trace->out, trace->at, " (");
+            trace->at = put_text(trace->out, trace->at, base);
+            trace->at = put_text(trace->out, trace->at, ")");
+        }
+    }
+    return _URC_NO_REASON;
+}
+
+static size_t put_trace(char *out, size_t at, size_t size) {
+    trace_t trace = {out, at, size, 0};
+    _Unwind_Backtrace(trace_frame, &trace);
+    return trace.at;
+}
+
 static const char *signal_name(int sig) {
     switch (sig) {
         case SIGSEGV: return "SIGSEGV";
@@ -171,8 +215,15 @@ static void fault_handler(int sig, siginfo_t *info, void *context) {
                 at = put_text(header, at, " at address 0x");
                 at = put_unsigned(header, at, (unsigned long)(size_t)info->si_addr, 16);
             }
-            at = put_text(header, at, "\n\n--- engine output ---\n");
+            at = put_text(header, at, "\n\n--- stack ---");
+            // Frames first: the console tail is the bulky part and the trace is
+            // the part that names the frame which died.
+            char trace[4096];
+            size_t traced = put_trace(trace, 0, sizeof(trace));
             ssize_t ignored = write(fd, header, at);
+            ignored = write(fd, trace, traced);
+            static const char divider[] = "\n\n--- engine output ---\n";
+            ignored = write(fd, divider, sizeof(divider) - 1);
             (void)ignored;
             size_t first = ring_start + ring_used <= LOG_RING ? ring_used : LOG_RING - ring_start;
             if (first) {

@@ -84,6 +84,9 @@ public final class NativeBridge {
 
     public static native String controlLabel(int control);
 
+    /** Renderer counters for the diagnostics line: draws, vertices, GL error. */
+    public static native String renderStats();
+
     public static native float renderScale();
 
     public static native int qualityTier();

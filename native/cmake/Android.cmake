@@ -80,7 +80,10 @@ add_dependencies(alice game client)
 # The recovered engine keeps its own globals per module and the host loads
 # both, so nothing may be merged into one image.
 foreach(target IN ITEMS game client engine alice)
-  target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+  # Unwind tables are what the crash reporter walks to name the failing frame,
+  # and they cost a few percent of code size; every Android target gets them so
+  # a trace does not stop at the boundary of the library that faulted.
+  target_compile_options(${target} PRIVATE -fno-strict-aliasing -funwind-tables)
 endforeach()
 
 # 16 KiB pages are required for Android 15+ devices with 16 KiB kernels. NDK

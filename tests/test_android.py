@@ -285,6 +285,28 @@ class AndroidBuildShapeTests(unittest.TestCase):
         self.assertIn("backend: [shim, gl4es]", workflow)
         self.assertIn("-PaliceGlBackend=${{ matrix.backend }}", workflow)
 
+    def test_a_crash_report_names_the_frame(self):
+        """crash.txt has to say where, not just which signal.
+
+        "Fatal SIGABRT at address 0x..." with an empty console is unactionable,
+        and it is the only thing a phone can hand back. The handler walks the
+        stack and resolves each frame, which needs unwind tables on every
+        Android target.
+        """
+        platform = (ROOT / "native/android/platform.c").read_text()
+        self.assertIn("_Unwind_Backtrace", platform)
+        self.assertIn("dladdr", platform)
+        self.assertIn("--- stack ---", platform)
+        self.assertIn("-funwind-tables",
+                      (ROOT / "native/cmake/Android.cmake").read_text())
+        bridge = (ROOT / "android/app/src/main/java/dev/banteg/alice/NativeBridge.java").read_text()
+        self.assertIn("public static native String renderStats();", bridge)
+        overlay = (ROOT / "android/app/src/main/java/dev/banteg/alice/TouchOverlayView.java").read_text()
+        self.assertIn("NativeBridge.renderStats()", overlay)
+        # The counters cross threads, so the string must not touch the driver.
+        video = (ROOT / "native/android/video.c").read_text()
+        self.assertIn("Nothing here may call into the driver", video)
+
     def test_gl4es_api_covers_every_renderer_call(self):
         """The gl4es header lists exactly the fixed-function calls used.
 

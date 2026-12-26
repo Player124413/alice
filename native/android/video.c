@@ -98,9 +98,12 @@ void GLimp_Init(void) {
     // has to be told where the ES 2.0 entry points are and how big the drawable
     // is before the first GL call, which is the clear in show_window below.
     dimensions();
+    Com_Printf("Initialising gl4es on %dx%d\n", glConfig.vidWidth, glConfig.vidHeight);
     set_getprocaddress((void *(APIENTRY_GL4ES *)(const char *))SDL_GL_GetProcAddress);
     set_getmainfbsize(gl4es_drawable_size);
     initialize_gl4es();
+    Com_Printf("gl4es ready: %s\n",
+               (const char *)glGetString(GL_VERSION));
 #endif
     show_window();
     Cvar_Set("r_fullscreen", "1");
@@ -173,6 +176,7 @@ void GLimp_Init(void) {
 static struct {
     unsigned frames;
     bool warned;
+    unsigned last_error;
 } probe;
 
 static unsigned probe_gl_error(void) {
@@ -194,12 +198,13 @@ static void frame_probe(void) {
     AliceGL_Stats(&draws, &vertices);
 #endif
     ++probe.frames;
+    if (probe.frames == 1 || probe.frames % 120 == 0) probe.last_error = probe_gl_error();
     if (probe.frames == 1)
         Com_Printf("Frame loop running on %dx%d, GL error 0x%04x\n", glConfig.vidWidth,
-                   glConfig.vidHeight, probe_gl_error());
+                   glConfig.vidHeight, probe.last_error);
     if (probe.frames % 120 == 0)
         Com_Printf("Frame %u: %u draws, %u vertices, GL error 0x%04x\n", probe.frames,
-                   (unsigned)draws, (unsigned)vertices, probe_gl_error());
+                   (unsigned)draws, (unsigned)vertices, probe.last_error);
     if (!draws && !probe.warned) {
         probe.warned = true;
         Com_Printf("The renderer has not submitted a draw call\n");
@@ -225,6 +230,33 @@ static void frame_probe(void) {
     glScissor(box[0], box[1], box[2], box[3]);
     if (!scissored) glDisable(GL_SCISSOR_TEST);
     glClearColor(clear[0], clear[1], clear[2], clear[3]);
+}
+
+// One line for the overlay: the counters, the resolve pass state and the size
+// the engine is drawing into. Static buffer because the overlay asks once per
+// frame and this runs on the render thread.
+const char *AliceAndroidRenderStats(void) {
+    static char text[160];
+#ifdef ALICE_GL4ES
+    unsigned long long draws = 0, vertices = 0;
+#else
+    unsigned long long draws = 0, vertices = 0;
+    AliceGL_Stats(&draws, &vertices);
+#endif
+    // Nothing here may call into the driver: this runs on the overlay's thread
+    // and neither gl4es nor the shim is thread safe. The error code is the one
+    // the render thread drained on its last sample.
+    SDL_snprintf(text, sizeof(text),
+                 "draw %u  vert %u  frames %u  gl 0x%04x  %dx%d  %s",
+                 (unsigned)draws, (unsigned)vertices, probe.frames, probe.last_error,
+                 glConfig.vidWidth, glConfig.vidHeight,
+#ifdef ALICE_GL4ES
+                 "gl4es"
+#else
+                 "shim"
+#endif
+    );
+    return text;
 }
 
 void GLimp_EndFrame(void) {
