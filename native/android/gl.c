@@ -12,6 +12,7 @@
 // call -- the same traversal the desktop renderer already does for
 // glLockArraysEXT-style batching.
 #include "tr_local.h"
+#include <SDL3/SDL.h> // SDL_arraysize; the engine headers do not pull SDL in.
 #include <stdbool.h>
 
 // The renderer's header maps qgl* to gl*. Inside the shim we need the real
