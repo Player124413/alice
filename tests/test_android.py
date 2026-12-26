@@ -139,7 +139,10 @@ class AndroidBuildShapeTests(unittest.TestCase):
         self.assertIn("CrashLog.install(this)", (java / "AliceActivity.java").read_text())
         self.assertIn("CrashLog.install(this)", (java / "LauncherActivity.java").read_text())
         self.assertIn("showLastCrash()", (java / "LauncherActivity.java").read_text())
-        self.assertIn('"Last log"', (java / "LauncherActivity.java").read_text())
+        launcher = (java / "LauncherActivity.java").read_text()
+        self.assertIn('"Last log"', launcher)
+        self.assertIn('"Copy log"', launcher)
+        self.assertIn("copyToClipboard(report)", launcher)
 
         self.assertIn("AliceAndroidLog", system)
         self.assertIn("--- clean exit ---", system)

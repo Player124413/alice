@@ -102,6 +102,7 @@ public class LauncherActivity extends Activity {
         LinearLayout logRow = row();
         dataCard.addView(logRow, match());
         logRow.addView(button("Last log", v -> showReport()), weight());
+        logRow.addView(button("Copy log", v -> copyLog()), weight());
         root.addView(dataCard, match());
 
         root.addView(section("Graphics"));
@@ -455,6 +456,25 @@ public class LauncherActivity extends Activity {
 
     private long shownCrash;
 
+    /** Copies the report straight to the clipboard, for pasting into a bug report. */
+    private void copyLog() {
+        String report = CrashLog.report(this);
+        if (report.isEmpty()) {
+            Toast.makeText(this, "Nothing recorded yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        copyToClipboard(report);
+        Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show();
+    }
+
+    private void copyToClipboard(String text) {
+        android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Alice log", text));
+        }
+    }
+
     private void showReport() {
         String report = CrashLog.report(this);
         if (report.isEmpty()) {
@@ -471,12 +491,8 @@ public class LauncherActivity extends Activity {
                 .setTitle("Last run")
                 .setView(scroll)
                 .setPositiveButton("Copy", (dialog, which) -> {
-                    android.content.ClipboardManager clipboard =
-                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (clipboard != null) {
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Alice log", report));
-                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
-                    }
+                    copyToClipboard(report);
+                    Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
                 })
                 .setNeutralButton("Clear", (dialog, which) -> CrashLog.clear(this))
                 .setNegativeButton("Close", null)

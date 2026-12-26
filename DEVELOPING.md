@@ -66,7 +66,7 @@ The picker only returns one folder and players pick whichever one they see first
 
 A phone has no terminal, so every failure writes a file the launcher can show. Native fatal errors (`Sys_Error`) and fault signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`) write `crash.txt` in the profile directory with the reason, the signal and address, and the tail of the engine console; Java exceptions go through `CrashLog.install` into the same file. The engine also mirrors its console into `alice.log`, capped at 4 MB, which is what is left when Android kills the process before it can say anything.
 
-The launcher shows `crash.txt` as soon as it comes back to the front after a failed run, and the **Last log** button opens either file with a Copy action. That is the report to attach to a bug: it names the failing step instead of the app just closing.
+The launcher shows `crash.txt` as soon as it comes back to the front after a failed run. **Last log** opens either file with a Copy action, and **Copy log** puts the same report on the clipboard in one tap — that is the text to paste into a bug report. That is the report to attach to a bug: it names the failing step instead of the app just closing.
 
 The layout decision is plain Java and [`DataLayoutTest`](android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java) covers it with `just android-jvm-test` (or `gradle testDebugUnitTest`); CI runs it before the NDK build.
 
