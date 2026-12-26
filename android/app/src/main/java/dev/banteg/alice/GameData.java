@@ -74,9 +74,37 @@ public final class GameData {
     /** Edition of a directory that holds base/ or bin/base/ directly. */
     private static Edition exact(File directory) {
         if (directory == null || !directory.isDirectory()) return Edition.MISSING;
-        if (new File(directory, "base/pak0.pk3").isFile()) return Edition.DISC_2000;
-        if (new File(directory, "bin/base/pak0.pk3").isFile()) return Edition.WINDOWS_2011;
+        if (holds(directory, "base/pak0.pk3")) return Edition.DISC_2000;
+        if (holds(directory, "bin/base/pak0.pk3")) return Edition.WINDOWS_2011;
         return Edition.MISSING;
+    }
+
+    /**
+     * Case-insensitive check for a relative file path.
+     *
+     * Copies made on Windows, and some repacks, spell the paks PAK0.PK3; the
+     * engine's pak scan is case-insensitive but a plain isFile() lookup is not,
+     * which made a folder that visibly holds pak0.pk3 report it missing.
+     */
+    private static boolean holds(File root, String path) {
+        File current = root;
+        for (String part : path.split("/")) {
+            File next = new File(current, part);
+            if (!next.exists()) {
+                File[] entries = current.listFiles();
+                next = null;
+                if (entries == null) return false;
+                for (File entry : entries) {
+                    if (entry.getName().equalsIgnoreCase(part)) {
+                        next = entry;
+                        break;
+                    }
+                }
+                if (next == null) return false;
+            }
+            current = next;
+        }
+        return current.isFile();
     }
 
     /**
@@ -191,16 +219,16 @@ public final class GameData {
         }
         File base = baseDir(imported);
         for (String name : COMMON) {
-            if (!new File(base, name).isFile()) absent.add(name);
+            if (!holds(base, name)) absent.add(name);
         }
         boolean textures = false;
         for (String name : TEXTURES) {
-            if (new File(base, name).isFile()) textures = true;
+            if (holds(base, name)) textures = true;
         }
         if (!textures) absent.add(TEXTURES[0] + " or " + TEXTURES[1]);
         if (edition == Edition.WINDOWS_2011) {
             for (String name : UPDATED) {
-                if (!new File(base, name).isFile()) absent.add(name);
+                if (!holds(base, name)) absent.add(name);
             }
         }
         return absent;

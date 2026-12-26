@@ -69,6 +69,13 @@ class AndroidBuildShapeTests(unittest.TestCase):
         self.assertIn("GameData.root(target).getAbsolutePath()",
                       (java / "LauncherActivity.java").read_text())
 
+    def test_data_detection_ignores_name_case(self):
+        data = (
+            ROOT / "android/app/src/main/java/dev/banteg/alice/GameData.java"
+        ).read_text()
+        self.assertIn("equalsIgnoreCase(part)", data)
+        self.assertIn('holds(directory, "base/pak0.pk3")', data)
+
     def test_nested_installations_are_resolved(self):
         data = (
             ROOT / "android/app/src/main/java/dev/banteg/alice/GameData.java"
@@ -80,9 +87,9 @@ class AndroidBuildShapeTests(unittest.TestCase):
     def test_launcher_logic_has_a_jvm_test(self):
         gradle = (ROOT / "android" / "app" / "build.gradle").read_text()
         self.assertIn("testImplementation 'junit:junit", gradle)
-        self.assertTrue(
-            (ROOT / "android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java").is_file()
-        )
+        tests = ROOT / "android/app/src/test/java/dev/banteg/alice"
+        self.assertTrue((tests / "DataLayoutTest.java").is_file())
+        self.assertTrue((tests / "GameDataDetectTest.java").is_file())
         workflow = (ROOT / ".github/workflows/android.yml").read_text()
         self.assertIn("testDebugUnitTest", workflow)
 
