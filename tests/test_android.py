@@ -10,6 +10,8 @@ steady. Everything that needs EGL or a real touchscreen is out of scope here.
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -27,6 +29,32 @@ class AndroidLogicTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("touch layout: PASS", result.stdout)
         self.assertIn("frame governor: PASS", result.stdout)
+
+
+class TestReportTests(unittest.TestCase):
+    """A failed JVM test has to reach the run page as an annotation."""
+
+    def test_failure_becomes_an_annotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "TEST-DataLayoutTest.xml").write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<testsuite name="dev.banteg.alice.DataLayoutTest" tests="2">'
+                '<testcase name="pickedBaseIsCopied"><failure message="expected BASE">'
+                "java.lang.AssertionError: expected BASE</failure></testcase>"
+                "<testcase name=\"prefixes\"/></testsuite>",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "tools/test_report.py"), str(directory)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::error title=Unit test pickedBaseIsCopied::", result.stdout)
+        self.assertIn("expected BASE", result.stdout)
+        self.assertNotIn("prefixes", result.stdout)
 
 
 class AndroidBuildShapeTests(unittest.TestCase):

@@ -76,6 +76,14 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            // detect()/resolve() log through android.util.Log; the stub android.jar
+            // throws on every such call unless the defaults are returned instead.
+            returnDefaultValues = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

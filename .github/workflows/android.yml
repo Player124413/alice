@@ -83,6 +83,9 @@ jobs:
                 text=$(printf '%s' "$line" | tr '\n' ' ' | cut -c1-900)
                 echo "::error title=Gradle::${text//%/%25}"
               done
+            # A failing JVM test only prints its report path in the log, so read
+            # the JUnit XML and put the assertion message on the run page.
+            python3 ../tools/test_report.py || true
             exit "$status"
           fi
 
@@ -141,6 +144,8 @@ jobs:
           path: |
             android/build.log
             sdk.log
+            android/app/build/test-results/**
+            android/app/build/reports/tests/**
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
