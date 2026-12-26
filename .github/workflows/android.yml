@@ -114,7 +114,9 @@ jobs:
             badging=$("$AAPT2" dump badging "$apk")
             echo "$badging" | grep -q "package: name='dev.banteg.alice'" \
               || note "$apk: unexpected package name"
-            echo "$badging" | grep -q "sdkVersion:'21'" || note "$apk: unexpected minSdk"
+            # aapt2 spells this line minSdkVersion, aapt spelled it sdkVersion.
+            echo "$badging" | grep -i "sdkversion" | sed 's/^/   /'
+            echo "$badging" | grep -Eq "(min)?sdkVersion:'21'" || note "$apk: unexpected minSdk"
             for abi in armeabi-v7a arm64-v8a; do
               echo "$badging" | grep -q "'$abi'" || note "$apk: native-code lacks $abi"
             done
