@@ -3,8 +3,15 @@
 #include "host.h"
 #include "gamepad.h"
 #include <errno.h>
-#ifdef _WIN32
-#include <SDL3/SDL_main.h> // Convert the Windows command line to UTF-8.
+#if defined(_WIN32) || defined(__ANDROID__)
+#include <SDL3/SDL_main.h> // Windows argument conversion, Android SDL_main.
+#endif
+#ifdef __ANDROID__
+#include "touch.h"
+#include "quality.h"
+void AliceAndroidSetProfileDir(const char *dir);
+void AliceAndroidSetLibraryDir(const char *dir);
+void AliceAndroidHints(void);
 #endif
 
 bool hidden, interactive;
@@ -98,6 +105,10 @@ static void run_frame(int frame) {
 #ifdef ALICE_AUTOMATION
     drive_frame = frame;
 #endif
+#ifdef __ANDROID__
+    // Turn the current touches into pad axes before the engine samples input.
+    AliceTouchFrame();
+#endif
     replay_ms += step_ms;
     bool scripted = ReplayFrame(frame);
     InputFrame();
@@ -123,6 +134,9 @@ EMSCRIPTEN_KEEPALIVE int AliceFrame(void) {
 int main(int argc, char **argv) {
     char commands[4096] = "";
     const char *data = NULL, *profile = NULL, *user_dir = NULL, *script = NULL;
+#ifdef __ANDROID__
+    const char *library_dir = NULL;
+#endif
     language_t language = LANGUAGE_ENGLISH;
     bool choose = false, check = false;
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -172,6 +186,9 @@ int main(int argc, char **argv) {
 #ifdef ALICE_AUTOMATION
         else if (!strcmp(arg, "--draw-every")) draw_every = positive(argv[i], 240, arg);
 #endif
+#ifdef __ANDROID__
+        else if (!strcmp(arg, "--library-dir")) library_dir = argv[i];
+#endif
         else if (!strcmp(arg, "--size")) {
             char extra;
             if (sscanf(argv[i], "%5dx%5d%c", &display_width, &display_height, &extra) != 2 ||
@@ -180,6 +197,11 @@ int main(int argc, char **argv) {
                 Sys_Error("Invalid window size");
         } else Sys_Error("Unknown option %s", arg);
     }
+#ifdef __ANDROID__
+    if (library_dir) AliceAndroidSetLibraryDir(library_dir);
+    if (profile) AliceAndroidSetProfileDir(profile);
+    AliceAndroidHints();
+#endif
     if (choose && (data || hidden || check)) Sys_Error("--choose-data needs an interactive launch without --data");
     if (profile && user_dir) Sys_Error("Use --profile or --user-dir, not both");
     if (capture_path && frames_left < 1) Sys_Error("--capture needs --frames");
@@ -210,6 +232,10 @@ int main(int argc, char **argv) {
     g_eLanguage = language;
     Com_Init(commands);
     PadRegisterSettings();
+#ifdef __ANDROID__
+    AliceQualityInit();
+    AliceTouchInit();
+#endif
 #ifndef __EMSCRIPTEN__
     if (!hidden && !script) PadInit();
 #endif

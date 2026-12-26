@@ -1,3 +1,10 @@
+if(ANDROID)
+  # Android uses the same pinned releases with SDL as a shared library, which
+  # is the configuration SDL's own Android project loads through SDLActivity.
+  include("${CMAKE_CURRENT_LIST_DIR}/AndroidDeps.cmake")
+  return()
+endif()
+
 option(ALICE_BUNDLED_SDL "Build pinned SDL and SDL_mixer into the executable" OFF)
 set(ALICE_SDL_ARCHIVES "" CACHE PATH "Offline directory with the two upstream release tarballs")
 

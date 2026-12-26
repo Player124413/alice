@@ -1,0 +1,56 @@
+# Android host: one OpenGL ES 2.0 window, the same engine and both game
+# modules, the on-screen controls and the frame-budget governor.
+#
+# The game and client modules stay separate shared objects like every other
+# build, so a level change still loads and unloads module state exactly as the
+# campaign recordings expect. They are resolved from the APK's native library
+# directory, which AliceActivity passes as --library-dir.
+
+set(ANDROID_MIN_API 21)
+set(ALICE_ANDROID_ABIS "armeabi-v7a;arm64-v8a;x86;x86_64" CACHE STRING
+    "ABIs to build when invoked through Gradle")
+
+# 32-bit ABIs need large-file support for installations larger than 2 GiB and
+# the rest of the port assumes 64-bit file offsets anyway.
+add_compile_definitions(_FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
+
+target_sources(alice PRIVATE
+  android/platform.c
+  android/video.c
+  android/targets.c
+  android/gl.c
+  android/gamma.c
+  android/touch.c
+  android/touch_layout.c
+  android/quality.c
+  android/quality_engine.c
+  android/alice_android.c)
+target_include_directories(alice PRIVATE android)
+# The renderer lives in the engine object library and includes the generated
+# qgl.h, which now points at gles.h; the shim's header has to be visible to
+# that target as well.
+target_include_directories(engine PUBLIC android)
+target_compile_definitions(alice PRIVATE
+  GAME_MODULE="libgame.so"
+  CLIENT_MODULE="libclient.so")
+target_link_libraries(alice PRIVATE GLESv2 GLESv1_CM log android m dl)
+set_target_properties(alice PROPERTIES OUTPUT_NAME alice)
+add_dependencies(alice game client)
+
+# The recovered engine keeps its own globals per module and the host loads
+# both, so nothing may be merged into one image.
+foreach(target IN ITEMS game client engine alice)
+  target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+endforeach()
+
+# 16 KiB pages are required for Android 15+ devices with 16 KiB kernels. NDK
+# r28 links this by default; keep it explicit for older toolchains.
+foreach(target IN ITEMS game client alice)
+  target_link_options(${target} PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384)
+endforeach()
+
+# Nothing in the test suite runs on the device; the host build covers the
+# arithmetic, and tools/android_test.sh covers the touch layout and governor.
+if(NOT ANDROID_ABI STREQUAL "")
+  message(STATUS "Alice Android ABI: ${ANDROID_ABI} (API ${ANDROID_PLATFORM_LEVEL})")
+endif()
