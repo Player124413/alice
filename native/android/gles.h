@@ -205,11 +205,22 @@
 #define GL_INDEX_TYPE GL_UNSIGNED_INT
 #endif
 
+// Two backends implement the fixed-function GL the renderer was written
+// against. The default is the port's own shim in gl.c: a few hundred lines
+// that map the calls the renderer uses onto ES 2.0. The alternative is gl4es
+// (native/cmake/Gl4es.cmake), which implements the whole of OpenGL 1.5 on top
+// of the driver; ALICE_GL4ES switches every file below to it and leaves the
+// redirects and the shim out of the build entirely.
+#ifndef ALICE_GL4ES
+
 // Redirect the calls ES 2.0 does not provide, or provides with different
-// arguments, to the shim. Everything else (glBindTexture, glBlendFunc,
-// glDepthFunc, glCullFace, glColorMask, glStencilOp, glTexParameterf,
-// glPolygonOffset, glFinish, glFlush, glGetString, glGetIntegerv) goes
-// straight to the driver.
+// arguments, to the shim. Everything else (glBlendFunc, glDepthFunc,
+// glCullFace, glColorMask, glStencilOp, glTexParameterf, glPolygonOffset,
+// glFinish, glFlush, glGetString, glGetIntegerv) goes straight to the driver.
+//
+// Note that the redirected names below take GL names the shim generated and
+// keep an eye on texture stages: a file that owns real driver names has to
+// #undef them and talk to the driver (targets.c does, for the present pass).
 #define glClearDepth AliceGL_ClearDepth
 #define glDepthRange AliceGL_DepthRange
 #define glEnable AliceGL_Enable
@@ -231,6 +242,15 @@ void AliceGL_Init(void);
 void AliceGL_Shutdown(void);
 void AliceGL_PresentTexture(GLuint texture, int width, int height);
 bool AliceGL_Ready(void);
+
+// Draw calls and vertices the renderer has submitted so far, and one drain of
+// the driver's error state, for the frame diagnostics in video.c.
+void AliceGL_Stats(unsigned long long *draws, unsigned long long *vertices);
+GLenum AliceGL_LastError(void);
+
+// Hand the driver back the textures and active unit the shim last bound, for
+// platform passes that reach the driver directly (targets.c).
+void AliceGL_RestoreTexture(void);
 
 // Restore the shim's program, buffers and attribute layout after another
 // pass (the present shader) has used the context.
@@ -292,3 +312,9 @@ void APIENTRY glDisableClientState(GLenum array);
 void APIENTRY glVertexPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 void APIENTRY glColorPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 void APIENTRY glTexCoordPointer(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
+
+#else  // ALICE_GL4ES
+
+#include "gl4es_api.h"
+
+#endif  // ALICE_GL4ES

@@ -45,6 +45,10 @@ public final class TouchOverlayView extends View {
     private float lastX, lastY, pinchDistance;
     private float opacity = 1f;
     private float density;
+    // The renderer counters are on screen for the first seconds of a run, so a
+    // screenshot of a broken picture carries the numbers that explain it. After
+    // that they follow the stats setting like the frame time does.
+    private long startedAt;
     private final String[] labels = new String[NativeBridge.CONTROLS];
 
     private static final int TOOLBAR_RESET = 0;
@@ -74,6 +78,7 @@ public final class TouchOverlayView extends View {
 
     /** Called by the activity once the engine thread exists. */
     public void start() {
+        if (!NativeBridge.loaded()) return;
         for (int control = 0; control < labels.length; ++control) {
             String label = NativeBridge.controlLabel(control);
             labels[control] = label == null ? "" : label;
@@ -93,19 +98,21 @@ public final class TouchOverlayView extends View {
     }
 
     public void setSafeInsets(int left, int top, int right, int bottom) {
+        if (!NativeBridge.loaded()) return;
         NativeBridge.setInsets(left, top, right, bottom);
     }
 
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if (!NativeBridge.loaded()) return;
         NativeBridge.setScreen(width, height);
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (getWidth() <= 0 || getHeight() <= 0) return;
+        if (getWidth() <= 0 || getHeight() <= 0 || !NativeBridge.loaded()) return;
         // The engine thread may have started after the first layout pass, so
         // report the drawable size until it is accepted.
         if (getWidth() != reportedWidth || getHeight() != reportedHeight) {
@@ -125,12 +132,23 @@ public final class TouchOverlayView extends View {
         }
         drawControls(canvas, count);
         if (editing) drawEditor(canvas);
-        if (settings.showStats() && averageMs > 0) {
+        if (startedAt == 0L) startedAt = android.os.SystemClock.uptimeMillis();
+        boolean diagnosing = android.os.SystemClock.uptimeMillis() - startedAt < 20000L;
+        if (settings.showStats() || diagnosing) {
             uiText.setTextSize(11f * density);
             uiText.setTextAlign(Paint.Align.LEFT);
-            String stats = String.format(java.util.Locale.US,
-                    "%.1f ms  %.0f fps  scale %.2f  tier %d", averageMs, 1000f / averageMs, scale, tier);
-            canvas.drawText(stats, 12f * density, getHeight() - 12f * density, uiText);
+            float line = getHeight() - 12f * density;
+            if (averageMs > 0) {
+                String stats = String.format(java.util.Locale.US,
+                        "%.1f ms  %.0f fps  scale %.2f  tier %d",
+                        averageMs, 1000f / averageMs, scale, tier);
+                canvas.drawText(stats, 12f * density, line, uiText);
+                line -= 13f * density;
+            }
+            String render = NativeBridge.renderStats();
+            if (render != null && !render.isEmpty()) {
+                canvas.drawText(render, 12f * density, line, uiText);
+            }
             uiText.setTextAlign(Paint.Align.CENTER);
         }
     }
@@ -228,6 +246,7 @@ public final class TouchOverlayView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!NativeBridge.loaded()) return false;
         int action = event.getActionMasked();
         if (editing) return editorTouch(event, action);
         switch (action) {

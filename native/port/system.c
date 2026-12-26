@@ -7,6 +7,9 @@
 // directory. AliceActivity passes the directory through --library-dir.
 void AliceAndroidLibraryPath(const char *name, char *path, size_t size);
 void AliceAndroidCrash(const char *message);
+// Mirrors the console into the profile's log so a run that dies without a
+// message still leaves a trail for the launcher to show.
+void AliceAndroidLog(const char *text);
 #endif
 #include "q_shared.h"
 #include "qcommon.h"
@@ -40,6 +43,9 @@ void Sys_Error(const char *fmt, ...) {
 void Sys_Quit(void) {
     SDL_free(clipboard);
     PadShutdown();
+#ifdef __ANDROID__
+    AliceAndroidLog("\n--- clean exit ---\n");
+#endif
     SDL_Quit();
     exit(0);
 }
@@ -47,8 +53,19 @@ void Sys_Init(void) {
     Cvar_Set("arch", SDL_GetPlatform());
     Cvar_Set("username", "Alice");
 }
-void Sys_Print(const char *msg) { fputs(msg, stdout); }
-void Sys_DebugPrint(const char *msg) { fputs(msg, stderr); }
+void Sys_Print(const char *msg) {
+    fputs(msg, stdout);
+#ifdef __ANDROID__
+    AliceAndroidLog(msg);
+#endif
+}
+
+void Sys_DebugPrint(const char *msg) {
+    fputs(msg, stderr);
+#ifdef __ANDROID__
+    AliceAndroidLog(msg);
+#endif
+}
 int Sys_Milliseconds(void) { return step_ms ? replay_ms : (int)(SDL_GetTicks() & INT32_MAX); }
 
 void Sys_PaceFrame(int limit) {

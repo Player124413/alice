@@ -10,6 +10,10 @@ def sdlVersion = '3.4.18'
 def sdlSha256 = '9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3'
 def sdlUrl = "https://github.com/libsdl-org/SDL/releases/download/release-${sdlVersion}/SDL3-${sdlVersion}.tar.gz"
 
+// Fixed-function GL backend for the native build: "shim" is the port's own ES
+// 2.0 mapping, "gl4es" compiles gl4es instead. See native/cmake/Android.cmake.
+def glBackend = (project.findProperty('aliceGlBackend') ?: 'shim')
+
 def abiList = (project.findProperty('aliceAbis') ?: 'armeabi-v7a,arm64-v8a')
         .split(',').collect { it.trim() }.findAll { !it.isEmpty() }
 
@@ -36,7 +40,7 @@ android {
                 // The engine and both game modules are C++98 and load into the
                 // same process, so they share one libc++ like the desktop
                 // build does instead of carrying a runtime each.
-                arguments '-DANDROID_STL=c++_shared'
+                arguments '-DANDROID_STL=c++_shared', "-DALICE_GL_BACKEND=${glBackend}"
                 targets 'alice', 'game', 'client' 
             }
         }

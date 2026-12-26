@@ -32,6 +32,13 @@ env:
 
 jobs:
   apk:
+    # Two fixed-function backends: the port's own ES 2.0 shim, and gl4es.
+    # They build the same engine, so a leg that fails is a build problem in one
+    # backend, not in the port. fail-fast keeps the shim APK coming.
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [shim, gl4es]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -65,6 +72,11 @@ jobs:
       - name: Host tests for the layout and governor
         run: ./tools/android_test.sh
 
+      - name: Port regression tests
+        # These read the sources and the workflow itself, so a renamed entry
+        # point or a stale build expectation fails here instead of on a phone.
+        run: python3 -m unittest tests.test_android
+
       - name: Build both ABIs
         working-directory: android
         run: |
@@ -73,6 +85,7 @@ jobs:
           # regression there fails before the NDK ever links.
           gradle --no-daemon --stacktrace \
             -PaliceAbis=armeabi-v7a,arm64-v8a \
+            -PaliceGlBackend=${{ matrix.backend }} \
             testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           set -e
@@ -94,6 +107,7 @@ jobs:
         run: |
           set -o pipefail
           AAPT2="$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2"
+          NM=$(ls "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-nm 2>/dev/null | head -1)
           fail=0
           note() { echo "::error title=APK check::$1"; fail=1; }
 
@@ -128,6 +142,61 @@ jobs:
             for abi in armeabi-v7a arm64-v8a; do
               echo "$badging" | grep -q "'$abi'" || note "$apk: native-code lacks $abi"
             done
+            # The APK can carry a library that loads but exports nothing, which
+            # is what a missing JNI entry point and a hidden module entry look
+            # like on the device: UnsatisfiedLinkError from a lifecycle callback.
+            # Names lose the @VERSION suffix some libraries add; SDL only has to
+            # look like the real SDL, since its JNI table registers itself.
+            if [ -n "$NM" ]; then
+              symbols=$(mktemp -d)
+              unzip -o -q "$apk" 'lib/*/*.so' -d "$symbols"
+              for abi in armeabi-v7a arm64-v8a; do
+                list="$symbols/lib/$abi/libalice.so"
+                if [ -f "$list" ]; then
+                  names=$("$NM" -D --defined-only "$list" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')
+                  # Which backend the APK carries has to survive stripping and
+                  # the hidden visibility both implementations use, so look for
+                  # a string literal instead of a symbol: gl4es stamps its own
+                  # name in, and "Bad texture number" only exists in the shim.
+                  if [ "${{ matrix.backend }}" = gl4es ]; then
+                    grep -aq "gl4es" "$list" \
+                      || note "$apk: libalice.so ($abi) was not built with gl4es"
+                  else
+                    grep -aq "Bad texture number" "$list" \
+                      || note "$apk: libalice.so ($abi) is missing the ES 2.0 shim"
+                  fi
+                  for symbol in SDL_main \
+                                Java_dev_banteg_alice_NativeBridge_controlLabel \
+                                Java_dev_banteg_alice_NativeBridge_pointer \
+                                Java_dev_banteg_alice_NativeBridge_snapshot; do
+                    echo "$names" | grep -qx "$symbol" \
+                      || note "$apk: libalice.so ($abi) does not export $symbol"
+                  done
+                else
+                  note "$apk: no libalice.so for $abi"
+                fi
+                for want in "game:GetGameAPI" "client:GetCGameAPI"; do
+                  so="$symbols/lib/$abi/lib${want%%:*}.so"
+                  [ -f "$so" ] || { note "$apk: no $so"; continue; }
+                  "$NM" -D --defined-only "$so" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//' \
+                    | grep -qx "${want##*:}" \
+                    || note "$apk: lib${want%%:*}.so ($abi) does not export ${want##*:}"
+                done
+                so="$symbols/lib/$abi/libSDL3.so"
+                if [ -f "$so" ]; then
+                  count=$("$NM" -D --defined-only "$so" 2>/dev/null | awk '{print $NF}' \
+                            | sed 's/@.*//' | grep -c '^SDL_')
+                  [ "$count" -ge 100 ] \
+                    || note "$apk: libSDL3.so ($abi) exports only $count SDL symbols"
+                else
+                  note "$apk: no libSDL3.so for $abi"
+                fi
+              done
+              rm -rf "$symbols"
+            else
+              note "llvm-nm not found, cannot check the native exports"
+            fi
+
             if echo "$badging" | grep -q 'application-debuggable'; then dbg=1; else dbg=0; fi
             case "$apk" in
               *debug*)   [ "$dbg" = 1 ] || note "$apk: debug build is not debuggable" ;;
@@ -151,7 +220,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: alice-android-apk
+          # The shim APK keeps the plain name everywhere the docs point at it.
+          name: ${{ matrix.backend == 'shim' && 'alice-android-apk' || format('alice-android-apk-{0}', matrix.backend) }}
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/apk/release/*.apk

@@ -13,6 +13,20 @@
 #include "window_gamma.h"
 #include "gles.h"
 
+// gles.h redirects the calls the engine makes to the ES 2.0 shim: it hands out
+// driver texture names, keeps its own texture-stage bookkeeping and repacks
+// uploads. None of that applies to this file, which owns real GL names
+// (aa.color, aa.depth, aa.ramp) and its own program. Going through the shim
+// here meant glBindTexture(GL_TEXTURE_2D, aa.color) looked up aa.color in the
+// engine's name table, generated a fresh empty texture and sampled that as the
+// scene: every frame presented black. Reach the driver directly instead.
+#undef glActiveTexture
+#undef glBindTexture
+#undef glDeleteTextures
+#undef glDisable
+#undef glEnable
+#undef glTexImage2D
+
 static struct {
     cvar_t *scale_cvar, *ssaa_cvar;
     GLuint framebuffer, color, depth;
@@ -21,7 +35,7 @@ static struct {
     unsigned gamma_version;
     int width, height, scene_width, scene_height;
     float scale;
-    bool active, ready, packed, force;
+    bool active, ready, packed, force, reported;
 } aa;
 
 static const char *present_vertex =
@@ -148,6 +162,7 @@ static bool allocate(int width, int height) {
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, aa.depth);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         aa.packed = false;
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
         glDeleteRenderbuffers(1, &aa.depth);
         glGenRenderbuffers(1, &aa.depth);
         glBindRenderbuffer(GL_RENDERBUFFER, aa.depth);
@@ -272,22 +287,37 @@ void Targets_Present(void) {
     glDisable(GL_STENCIL_TEST);
     glDepthMask(GL_FALSE);
     glUseProgram(aa.present_program);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, aa.color);
     glUniform1i(aa.present_texture, 0);
     if (gamma) {
-        if (!aa.ramp || aa.gamma_version != AliceGammaVersion()) upload_ramp();
         glActiveTexture(GL_TEXTURE1);
+        if (!aa.ramp || aa.gamma_version != AliceGammaVersion()) upload_ramp();
         glBindTexture(GL_TEXTURE_2D, aa.ramp);
         glUniform1i(aa.present_ramp, 1);
-        glActiveTexture(GL_TEXTURE0);
     }
+    // Uploading the ramp rebinds its own texture, and unit 0 is the unit the
+    // scene sampler reads, so bind the scene last.
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, aa.color);
     glUniform1f(aa.present_gamma, gamma ? 1.0f : 0.0f);
     glBindBuffer(GL_ARRAY_BUFFER, aa.present_vbo);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, NULL);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!aa.reported) {
+        // One line in the log says the scene reached the drawable at all: a
+        // black screen with this line present means the renderer drew nothing,
+        // not that the resolve pass dropped it.
+        GLenum error = glGetError();
+        Com_Printf("Present pass %dx%d to %dx%d drawable%s\n", aa.scene_width,
+                   aa.scene_height, aa.width, aa.height,
+                   error ? " (GL error)" : "");
+        aa.reported = true;
+    }
     aa.active = false;
+    // The pass above bound its own textures on units 0 and 1 behind the
+    // shim's back, and the renderer skips a bind when it believes the texture
+    // is already current. Hand the shim's bindings back before it draws again.
+    AliceGL_RestoreTexture();
     AliceGL_RestoreState();
     GL_SetDefaultState();
 }

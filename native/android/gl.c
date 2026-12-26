@@ -70,6 +70,13 @@ static struct {
 static Vertex vertices[SHADER_MAX_VERTEXES];
 static GLushort indexes[SHADER_MAX_INDEXES];
 
+// What the renderer actually submitted. A device with a black screen and zero
+// draws has a renderer problem; one with draws and no picture has a platform
+// problem, and the two need different fixes.
+static struct {
+    unsigned long long draws, vertices;
+} submitted;
+
 // Every Android GPU that reports ES 2.0 supports highp in vertex shaders.
 // Fragment highp is optional on the oldest 32-bit parts, so guard it and let
 // the compiler fall back to mediump there.
@@ -130,6 +137,15 @@ static const char fragment_shader[] =
     "}\n";
 
 bool AliceGL_Ready(void) { return state.ready; }
+
+void AliceGL_Stats(unsigned long long *draws, unsigned long long *vertices) {
+    if (draws) *draws = submitted.draws;
+    if (vertices) *vertices = submitted.vertices;
+}
+
+// The engine only queries the error state in its own diagnostics, so the frame
+// code is free to drain it once per frame and report what the driver thinks.
+GLenum AliceGL_LastError(void) { return glGetError(); }
 
 static void attach(GLenum type, const char *source) {
     GLuint shader = glCreateShader(type);
@@ -303,10 +319,24 @@ static int stage(int unit) {
 
 // The renderer picks its own texture numbers. ES 2.0 requires names from
 // glGenTextures, so translate them and keep the engine's numbering.
+static GLuint bound[2];  // driver texture names per unit, as bound
 void AliceGL_BindTexture(GLenum target, GLuint name) {
     if (name >= (GLuint)SDL_arraysize(state.textures)) Sys_Error("Bad texture number %u", name);
     if (name && !state.textures[name]) glGenTextures(1, &state.textures[name]);
     glBindTexture(target, state.textures[name]);
+    if (state.unit >= 0 && state.unit < 2) bound[state.unit] = state.textures[name];
+}
+
+// The platform's own passes (the resolve in targets.c) bind their real texture
+// names straight to the driver while the renderer skips a bind when it thinks
+// the texture is already current. Put the driver back on the names the shim
+// handed out, and on the unit the renderer last selected.
+void AliceGL_RestoreTexture(void) {
+    for (int unit = 0; unit < 2; ++unit) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, bound[unit]);
+    }
+    glActiveTexture(GL_TEXTURE0 + (state.unit >= 0 && state.unit < 2 ? state.unit : 0));
 }
 void AliceGL_DeleteTextures(GLsizei count, const GLuint *names) {
     for (GLsizei i = 0; i < count; ++i) {
@@ -444,6 +474,8 @@ void AliceGL_DrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid 
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, count * sizeof(GLushort), NULL, GL_DYNAMIC_DRAW);
     glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, count * sizeof(GLushort), indexes);
     glDrawElements(mode, count, GL_UNSIGNED_SHORT, NULL);
+    ++submitted.draws;
+    submitted.vertices += (unsigned long long)count;
 }
 
 void AliceGL_MultiTexCoord2f(GLenum texture, GLfloat s, GLfloat t) {
@@ -509,8 +541,12 @@ void glEnd(void) {
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, n * sizeof(GLushort), NULL, GL_DYNAMIC_DRAW);
         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, n * sizeof(GLushort), indexes);
         glDrawElements(corner, n, GL_UNSIGNED_SHORT, NULL);
+        ++submitted.draws;
+        submitted.vertices += (unsigned long long)n;
     } else {
         glDrawArrays(state.primitive, 0, state.count);
+        ++submitted.draws;
+        submitted.vertices += (unsigned long long)state.count;
     }
     state.count = 0;
 }
