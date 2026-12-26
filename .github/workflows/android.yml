@@ -32,6 +32,13 @@ env:
 
 jobs:
   apk:
+    # Two fixed-function backends: the port's own ES 2.0 shim, and gl4es.
+    # They build the same engine, so a leg that fails is a build problem in one
+    # backend, not in the port. fail-fast keeps the shim APK coming.
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [shim, gl4es]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -78,6 +85,7 @@ jobs:
           # regression there fails before the NDK ever links.
           gradle --no-daemon --stacktrace \
             -PaliceAbis=armeabi-v7a,arm64-v8a \
+            -PaliceGlBackend=${{ matrix.backend }} \
             testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           set -e
@@ -146,6 +154,16 @@ jobs:
                 list="$symbols/lib/$abi/libalice.so"
                 if [ -f "$list" ]; then
                   names=$("$NM" -D --defined-only "$list" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')
+                  # gl4es is linked into libalice.so for the gl4es backend and
+                  # exports the fixed-function entry points the renderer calls;
+                  # the shim keeps them internal, so this also proves which
+                  # backend the APK carries.
+                  if [ "${{ matrix.backend }}" = gl4es ]; then
+                    for symbol in glBegin glVertex3f glMatrixMode; do
+                      echo "$names" | grep -qx "$symbol" \
+                        || note "$apk: libalice.so ($abi) is missing gl4es ($symbol)"
+                    done
+                  fi
                   for symbol in SDL_main \
                                 Java_dev_banteg_alice_NativeBridge_controlLabel \
                                 Java_dev_banteg_alice_NativeBridge_pointer \
@@ -201,7 +219,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: alice-android-apk
+          # The shim APK keeps the plain name everywhere the docs point at it.
+          name: ${{ matrix.backend == 'shim' && 'alice-android-apk' || format('alice-android-apk-{0}', matrix.backend) }}
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/apk/release/*.apk

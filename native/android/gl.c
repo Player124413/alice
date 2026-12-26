@@ -70,6 +70,13 @@ static struct {
 static Vertex vertices[SHADER_MAX_VERTEXES];
 static GLushort indexes[SHADER_MAX_INDEXES];
 
+// What the renderer actually submitted. A device with a black screen and zero
+// draws has a renderer problem; one with draws and no picture has a platform
+// problem, and the two need different fixes.
+static struct {
+    unsigned long long draws, vertices;
+} submitted;
+
 // Every Android GPU that reports ES 2.0 supports highp in vertex shaders.
 // Fragment highp is optional on the oldest 32-bit parts, so guard it and let
 // the compiler fall back to mediump there.
@@ -130,6 +137,15 @@ static const char fragment_shader[] =
     "}\n";
 
 bool AliceGL_Ready(void) { return state.ready; }
+
+void AliceGL_Stats(unsigned long long *draws, unsigned long long *vertices) {
+    if (draws) *draws = submitted.draws;
+    if (vertices) *vertices = submitted.vertices;
+}
+
+// The engine only queries the error state in its own diagnostics, so the frame
+// code is free to drain it once per frame and report what the driver thinks.
+GLenum AliceGL_LastError(void) { return glGetError(); }
 
 static void attach(GLenum type, const char *source) {
     GLuint shader = glCreateShader(type);
@@ -458,6 +474,8 @@ void AliceGL_DrawElements(GLenum mode, GLsizei count, GLenum type, const GLvoid 
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, count * sizeof(GLushort), NULL, GL_DYNAMIC_DRAW);
     glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, count * sizeof(GLushort), indexes);
     glDrawElements(mode, count, GL_UNSIGNED_SHORT, NULL);
+    ++submitted.draws;
+    submitted.vertices += (unsigned long long)count;
 }
 
 void AliceGL_MultiTexCoord2f(GLenum texture, GLfloat s, GLfloat t) {
@@ -523,8 +541,12 @@ void glEnd(void) {
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, n * sizeof(GLushort), NULL, GL_DYNAMIC_DRAW);
         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, n * sizeof(GLushort), indexes);
         glDrawElements(corner, n, GL_UNSIGNED_SHORT, NULL);
+        ++submitted.draws;
+        submitted.vertices += (unsigned long long)n;
     } else {
         glDrawArrays(state.primitive, 0, state.count);
+        ++submitted.draws;
+        submitted.vertices += (unsigned long long)state.count;
     }
     state.count = 0;
 }

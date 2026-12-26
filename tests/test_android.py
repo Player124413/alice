@@ -248,6 +248,43 @@ class AndroidBuildShapeTests(unittest.TestCase):
         missing = sorted(c for c in calls & core if c not in provided)
         self.assertEqual(missing, [])
 
+    def test_the_gl4es_backend_is_wired_end_to_end(self):
+        """The alternative fixed-function backend stays buildable.
+
+        A phone that draws nothing through the port's own ES 2.0 shim needs a
+        second data point, so the build carries gl4es as an option. Nothing in
+        that option is compiled on the build machine unless the gl4es leg of the
+        workflow runs, which is exactly why every piece is pinned here.
+        """
+        gl4es = (ROOT / "native/cmake/Gl4es.cmake").read_text()
+        self.assertRegex(gl4es, r'set\(ALICE_GL4ES_REV "[0-9a-f]{40}"')
+        self.assertIn('URL_HASH "SHA256=', gl4es)
+        self.assertIn("FetchContent_MakeAvailable(gl4es)", gl4es)
+        self.assertIn("set(NO_LOADER ON)", gl4es)
+        android = (ROOT / "native/cmake/Android.cmake").read_text()
+        self.assertIn('set(ALICE_GL_BACKEND "shim"', android)
+        self.assertIn('ALICE_GL_BACKEND STREQUAL "gl4es"', android)
+        self.assertIn("android/targets_direct.c", android)
+        # The shim and the resolve pass belong to the other backend.
+        self.assertIn("target_sources(alice PRIVATE android/targets.c android/gl.c)",
+                      android)
+        gles = (ROOT / "native/android/gles.h").read_text()
+        self.assertIn("#ifndef ALICE_GL4ES", gles)
+        self.assertIn('#include "gl4es_api.h"', gles)
+        api = (ROOT / "native/android/gl4es_api.h").read_text()
+        for name in ("glBegin", "glEnd", "glMatrixMode", "glOrtho", "glTexEnvf",
+                     "glEnableClientState", "glVertex3fv", "glMultiTexCoord2fARB"):
+            self.assertIn(" %s(" % name, api)
+        video = (ROOT / "native/android/video.c").read_text()
+        self.assertIn("initialize_gl4es();", video)
+        self.assertIn("set_getprocaddress(", video)
+        gradle = (ROOT / "android/app/build.gradle").read_text()
+        self.assertIn("aliceGlBackend", gradle)
+        self.assertIn("-DALICE_GL_BACKEND=", gradle)
+        workflow = (ROOT / ".github/workflows/android.yml").read_text()
+        self.assertIn("backend: [shim, gl4es]", workflow)
+        self.assertIn("-PaliceGlBackend=${{ matrix.backend }}", workflow)
+
     def test_platform_passes_bypass_the_shim_texture_names(self):
         """targets.c owns real GL names, so the shim's remaps must not apply.
 

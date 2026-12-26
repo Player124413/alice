@@ -7,6 +7,13 @@
 # directory, which AliceActivity passes as --library-dir.
 
 set(ANDROID_MIN_API 21)
+
+# Fixed-function backend. "shim" is the port's own ES 2.0 mapping in
+# android/gl.c; "gl4es" compiles gl4es instead (native/cmake/Gl4es.cmake), which
+# carries the whole OpenGL 1.5 pipeline. Both draw the same renderer; see
+# DEVELOPING.md for which one to reach for.
+set(ALICE_GL_BACKEND "shim" CACHE STRING "Android fixed-function GL backend: shim or gl4es")
+set_property(CACHE ALICE_GL_BACKEND PROPERTY STRINGS shim gl4es)
 set(ALICE_ANDROID_ABIS "armeabi-v7a;arm64-v8a;x86;x86_64" CACHE STRING
     "ABIs to build when invoked through Gradle")
 
@@ -36,14 +43,28 @@ add_compile_definitions(_FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
 target_sources(alice PRIVATE
   android/platform.c
   android/video.c
-  android/targets.c
-  android/gl.c
   android/gamma.c
   android/touch.c
   android/touch_layout.c
   android/quality.c
   android/quality_engine.c
   android/alice_android.c)
+if(ALICE_GL_BACKEND STREQUAL "gl4es")
+  include(cmake/Gl4es.cmake)
+  target_sources(alice PRIVATE android/targets_direct.c)
+  target_link_libraries(alice PRIVATE GL)
+  target_include_directories(alice PRIVATE android ${gl4es_SOURCE_DIR}/include)
+  target_compile_definitions(alice PRIVATE ALICE_GL4ES)
+  # The renderer lives in the engine object library and its generated bindings
+  # include gles.h, so the backend choice has to reach that target as well.
+  target_compile_definitions(engine PRIVATE ALICE_GL4ES)
+  target_compile_definitions(game PRIVATE ALICE_GL4ES)
+  target_compile_definitions(client PRIVATE ALICE_GL4ES)
+  message(STATUS "Alice Android GL backend: gl4es ${ALICE_GL4ES_REV}")
+else()
+  target_sources(alice PRIVATE android/targets.c android/gl.c)
+  message(STATUS "Alice Android GL backend: the port's ES 2.0 shim")
+endif()
 target_include_directories(alice PRIVATE android)
 # The renderer lives in the engine object library and includes the generated
 # qgl.h, which now points at gles.h; the shim's header has to be visible to
