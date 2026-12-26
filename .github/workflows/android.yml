@@ -141,7 +141,7 @@ jobs:
                   "alice:Java_dev_banteg_alice_NativeBridge_controlLabel" \
                   "alice:Java_dev_banteg_alice_NativeBridge_pointer" \
                   "alice:Java_dev_banteg_alice_NativeBridge_snapshot" \
-                  "SDL3:Java_org_libsdl_app_SDLActivity_nativeRunMain" \
+                  "SDL3:SDL_GetVersion" \
                   "game:GetGameAPI" \
                   "client:GetCGameAPI"; do
                   so="$symbols/lib/$abi/lib${want%%:*}.so"

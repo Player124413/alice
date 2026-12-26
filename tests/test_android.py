@@ -192,6 +192,7 @@ class AndroidBuildShapeTests(unittest.TestCase):
         for symbol in (
             "Java_dev_banteg_alice_NativeBridge_controlLabel",
             "SDL_main",
+            "SDL_GetVersion",
             "GetGameAPI",
             "GetCGameAPI",
         ):
