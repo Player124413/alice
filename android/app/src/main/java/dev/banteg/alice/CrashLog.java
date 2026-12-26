@@ -29,12 +29,17 @@ final class CrashLog {
 
     private CrashLog() {}
 
+    /** The directory the engine was told to use as its profile. */
+    private static File profile(Context context) {
+        return new File(new Settings(context).profileDir(context));
+    }
+
     static File crashFile(Context context) {
-        return new File(Settings.profileDir(context), "crash.txt");
+        return new File(profile(context), "crash.txt");
     }
 
     static File logFile(Context context) {
-        return new File(Settings.profileDir(context), "alice.log");
+        return new File(profile(context), "alice.log");
     }
 
     /** Records Java-side crashes; the native side writes the same file itself. */
