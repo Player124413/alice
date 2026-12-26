@@ -88,11 +88,17 @@ void GLimp_Init(void) {
     int index = DisplayModes();
     resolution_t mode = g_ValidResolutions[index];
     (void)mode;
+    // These two lines bound the part of startup that runs before the engine has
+    // anything to say: a crash with no console output at all is either the
+    // window or the context, and the log now shows which.
+    Com_Printf("Creating the window\n");
     window = SDL_CreateWindow("American McGee's Alice", 1280, 720,
                               SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_FULLSCREEN);
     if (!window) Sys_Error("Creating SDL window: %s", SDL_GetError());
+    Com_Printf("Creating the OpenGL ES context\n");
     context = SDL_GL_CreateContext(window);
     if (!context) Sys_Error("Creating OpenGL ES context: %s", SDL_GetError());
+    Com_Printf("Context ready\n");
 #ifdef ALICE_GL4ES
     // gl4es is linked without its constructor and without its own loader: it
     // has to be told where the ES 2.0 entry points are and how big the drawable

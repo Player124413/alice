@@ -49,6 +49,22 @@ void AliceAndroidSetLibraryDir(const char *dir) {
     SDL_strlcpy(library_dir, dir, sizeof(library_dir));
 }
 
+static void log_open(void) {
+    if (!log_path[0]) return;
+    int fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return;
+    if (log_fd >= 0) close(log_fd);
+    log_fd = fd;
+    log_written = (long)lseek(log_fd, 0, SEEK_END);
+    // Native libraries explain themselves on stdout and stderr: SDL asserts,
+    // libc++'s "terminating with uncaught exception" line, gl4es' banner, the
+    // driver's own complaints. None of that reaches the engine console, and a
+    // phone's logcat is unreadable without a cable, so both streams go into the
+    // same file the launcher can copy - and into the report a crash writes.
+    dup2(log_fd, STDOUT_FILENO);
+    dup2(log_fd, STDERR_FILENO);
+}
+
 void AliceAndroidSetProfileDir(const char *dir) {
     if (!dir) return;
     SDL_strlcpy(profile_dir, dir, sizeof(profile_dir));
@@ -58,6 +74,7 @@ void AliceAndroidSetProfileDir(const char *dir) {
     if (SDL_snprintf(log_path, sizeof(log_path), "%s/alice.log", profile_dir)
         >= (int)sizeof(log_path))
         log_path[0] = 0;
+    log_open();
 }
 
 void AliceAndroidLibraryPath(const char *name, char *path, size_t size) {
@@ -90,10 +107,7 @@ void AliceAndroidLog(const char *text) {
     }
     ring_put(text, length);
     if (!log_path[0]) return;
-    if (log_fd < 0) {
-        log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0600);
-        if (log_fd >= 0) log_written = (long)lseek(log_fd, 0, SEEK_END);
-    }
+    if (log_fd < 0) log_open();
     if (log_fd < 0) return;
     ssize_t ignored = write(log_fd, text, length);
     (void)ignored;
@@ -102,8 +116,8 @@ void AliceAndroidLog(const char *text) {
         // Start a fresh file instead of growing without bound; the previous
         // run's messages are not needed once the player has moved on.
         close(log_fd);
-        log_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-        log_written = 0;
+        log_fd = -1;
+        log_open();
     }
 }
 
@@ -176,6 +190,12 @@ static _Unwind_Reason_Code alice_unwind_frame(struct _Unwind_Context *context, v
             for (const char *p = base; *p; ++p) if (*p == '/') base = p + 1;
             trace->at = put_text(trace->out, trace->at, " (");
             trace->at = put_text(trace->out, trace->at, base);
+            // The offset identifies the frame even when the symbol is hidden by
+            // -fvisibility or removed by stripping, which is the case for every
+            // library this port ships.
+            trace->at = put_text(trace->out, trace->at, " +0x");
+            trace->at = put_unsigned(trace->out, trace->at,
+                                     (unsigned long)(address - (uintptr_t)info.dli_fbase), 16);
             trace->at = put_text(trace->out, trace->at, ")");
         }
     }
@@ -229,6 +249,24 @@ static void fault_handler(int sig, siginfo_t *info, void *context) {
             if (first) {
                 ignored = write(fd, ring + ring_start, first);
                 if (first < ring_used) ignored = write(fd, ring, ring_used - first);
+            }
+            // stdout and stderr are redirected into alice.log, which is where
+            // SDL, libc++ and gl4es say what went wrong before the abort. The
+            // engine ring above only holds what the engine itself printed.
+            static const char native[] = "\n--- native output ---\n";
+            ignored = write(fd, native, sizeof(native) - 1);
+            if (log_path[0]) {
+                int tail = open(log_path, O_RDONLY);
+                if (tail >= 0) {
+                    char chunk[8192];
+                    off_t size = lseek(tail, 0, SEEK_END);
+                    if (size > (off_t)sizeof(chunk)) lseek(tail, size - (off_t)sizeof(chunk), SEEK_SET);
+                    else lseek(tail, 0, SEEK_SET);
+                    ssize_t read_bytes;
+                    while ((read_bytes = read(tail, chunk, sizeof(chunk))) > 0)
+                        ignored = write(fd, chunk, (size_t)read_bytes);
+                    close(tail);
+                }
             }
             static const char end[] = "\n--- end ---\n";
             ignored = write(fd, end, sizeof(end) - 1);
