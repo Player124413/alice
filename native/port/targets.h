@@ -1,7 +1,12 @@
 #pragma once
+#if defined(__ANDROID__)
+// OpenGL ES 2.0 through the fixed-function shim in native/android/gl.c.
+#include "gles.h"
+#else
 #include <SDL3/SDL_opengl.h>
 #ifdef __EMSCRIPTEN__
 #include "web_gl.h"
+#endif
 #endif
 
 // Keep gameplay, UI, captures and the input cursor in drawable coordinates.

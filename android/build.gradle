@@ -1,0 +1,5 @@
+// Android Gradle Plugin only; no AndroidX and no Kotlin plugin, so the APK
+// stays small and the build only needs the SDK and NDK.
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

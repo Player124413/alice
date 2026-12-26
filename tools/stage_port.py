@@ -17,14 +17,20 @@ def write(dest, data):
         dest.write_bytes(data)
 
 
-def bind_gl(source):
-    """Generate the 336 core bindings from qgl.h. Keep extension pointers optional."""
+def bind_gl(source, gles=False):
+    """Generate the 336 core bindings from qgl.h. Keep extension pointers optional.
+
+    With --gles the bindings resolve against the port's OpenGL ES 2.0 shim
+    (native/android/gles.h) instead of desktop OpenGL, so renderer sources
+    compile unchanged against ES entry points.
+    """
     start = source.index(b"// extensions will")
     end = source.index(b"// windows systems", start)
     names = re.findall(rb"\*\s*qgl(\w+)\s*\)", source[end:])
     if len(names) != 336 or len(set(names)) != 336:
         raise ValueError("Unexpected core GL bindings in renderer/qgl.h")
-    output = bytearray(b"#pragma once\n#include <SDL3/SDL_opengl.h>\n")
+    header = b'#include "gles.h"' if gles else b"#include <SDL3/SDL_opengl.h>"
+    output = bytearray(b"#pragma once\n" + header + b"\n")
     output += source[start:end]
     output += b'#include "targets.h"\n'
     for name in names:
@@ -50,7 +56,7 @@ def redirect_random(files):
             raise ValueError(f"{name!r}: expected {expected} sites, found {total}")
 
 
-def sources(stage, automation):
+def sources(stage, automation, gles=False):
     root = stage / "src"
     files = {
         path.relative_to(root).as_posix(): path.read_bytes().replace(b"\r\n", b"\n")
@@ -62,7 +68,7 @@ def sources(stage, automation):
     ).encode("latin1")
     overlays.apply(files, "port")
     redirect_random(files)
-    files["renderer/qgl.h"] = bind_gl(files["renderer/qgl.h"])
+    files["renderer/qgl.h"] = bind_gl(files["renderer/qgl.h"], gles)
     if automation:
         overlays.apply(files, "automation")
     return files
@@ -73,11 +79,12 @@ def main():
     p.add_argument("out", type=Path)
     p.add_argument("--source", type=Path, default=ROOT / ".local/upstream")
     p.add_argument("--automation", action="store_true")
+    p.add_argument("--gles", action="store_true", help="bind qgl against the ES 2.0 shim")
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         stage_sources(args.source, stage)
-        files = sources(stage, args.automation)
+        files = sources(stage, args.automation, args.gles)
         cmake = []
         for project_name, module in [
             ("fgamex86", "game"),

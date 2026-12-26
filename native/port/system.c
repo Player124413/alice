@@ -2,6 +2,12 @@
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #endif
+#ifdef __ANDROID__
+// Resolve the game and client modules inside the APK's native library
+// directory. AliceActivity passes the directory through --library-dir.
+void AliceAndroidLibraryPath(const char *name, char *path, size_t size);
+void AliceAndroidCrash(const char *message);
+#endif
 #include "q_shared.h"
 #include "qcommon.h"
 #include "host.h"
@@ -21,6 +27,11 @@ void Sys_Error(const char *fmt, ...) {
     va_end(args);
     fprintf(stderr, "\nFATAL: %s\n", message);
     fflush(NULL);
+#ifdef __ANDROID__
+    // logcat keeps stderr, but a file in the profile survives the process for
+    // the launcher to offer on the next start.
+    AliceAndroidCrash(message);
+#endif
     if (interactive)
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Alice", message, window);
     exit(1);
@@ -104,7 +115,10 @@ int Sys_StreamedRead(void *data, int size, int count, fileHandle_t f) {
 // Apps carry code in Contents/Frameworks. In a directory install both
 // modules live beside the executable. Never look in the working or media tree.
 static void module_path(char *path, size_t size, const char *name) {
-#ifdef __APPLE__
+#if defined(__ANDROID__)
+    AliceAndroidLibraryPath(name, path, size);
+    return;
+#elif defined(__APPLE__)
     CFBundleRef bundle = CFBundleGetMainBundle();
     if (bundle && CFBundleGetIdentifier(bundle)) {
         CFURLRef dir = CFBundleCopyPrivateFrameworksURL(bundle);

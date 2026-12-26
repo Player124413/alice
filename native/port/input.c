@@ -95,6 +95,7 @@ static int Key(SDL_KeyboardEvent *key) {
     case SDLK_RETURN: return K_ENTER;
     case SDLK_KP_ENTER: return K_KP_ENTER;
     case SDLK_ESCAPE: return K_ESCAPE;
+    case SDLK_AC_BACK: return K_ESCAPE; // Android back button: open the menu.
     case SDLK_BACKSPACE: return K_BACKSPACE;
     case SDLK_TAB: return K_TAB;
     case SDLK_PAUSE: return K_PAUSE;

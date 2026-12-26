@@ -102,7 +102,9 @@ void CaptureNextFrame(const char *path) {
 static void capture(const char *path) {
     SDL_Surface *pixels = SDL_CreateSurface(glConfig.vidWidth, glConfig.vidHeight, SDL_PIXELFORMAT_RGBA32);
     if (!pixels) Sys_Error("Allocating frame: %s", SDL_GetError());
+#ifndef __ANDROID__
     glReadBuffer(GL_BACK);
+#endif
     glReadPixels(0, 0, pixels->w, pixels->h, GL_RGBA, GL_UNSIGNED_BYTE, pixels->pixels);
     for (int i = 3; i < pixels->h * pixels->pitch; i += 4) ((byte *)pixels->pixels)[i] = 255;
     if (!SDL_FlipSurface(pixels, SDL_FLIP_VERTICAL) || !SDL_SavePNG(pixels, path))

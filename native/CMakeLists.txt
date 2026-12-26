@@ -15,10 +15,16 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stager}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../tools/overlays.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/../tools/audio_policy.py")
 option(ALICE_AUTOMATION "Enable the local test driver and campaign observations" OFF)
+set(stage_options)
 if(ALICE_AUTOMATION)
-  set(stage_options --automation)
+  list(APPEND stage_options --automation)
   file(GLOB automation_patches CONFIGURE_DEPENDS "${overlays}/automation/*.patch")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${automation_patches})
+endif()
+if(ANDROID)
+  # OpenGL ES 2.0 needs the fixed-function shim instead of SDL's desktop GL
+  # header, so the generated renderer bindings include our own.
+  list(APPEND stage_options --gles)
 endif()
 if(EMSCRIPTEN)
   if(ALICE_AUTOMATION)
@@ -33,6 +39,10 @@ function(recovered target)
   target_include_directories(${target} PRIVATE port "${src}" "${src}/cgame" "${src}/common"
     "${src}/fgame" "${src}/qcommon" "${src}/renderer" "${src}/win32")
   target_compile_definitions(${target} PRIVATE NDEBUG _LIB)
+  if(ANDROID)
+    # The generated renderer bindings include the OpenGL ES shim header.
+    target_include_directories(${target} PRIVATE android)
+  endif()
   target_compile_options(${target} PRIVATE
     -include "${CMAKE_CURRENT_SOURCE_DIR}/port/compat.h" -fno-strict-aliasing -fwrapv
     -ffp-contract=off -fno-fast-math -fvisibility=hidden $<$<COMPILE_LANGUAGE:CXX>:-fno-operator-names> $<$<COMPILE_LANGUAGE:CXX>:-fdelayed-template-parsing> -Wno-unknown-pragmas
@@ -50,13 +60,26 @@ include(cmake/Dependencies.cmake)
 add_library(engine OBJECT ${engine_sources} port/math.c port/random.c port/retail.c)
 recovered(engine)
 target_link_libraries(engine PUBLIC SDL3::SDL3)
-add_executable(alice port/main.c port/replay.c port/video_common.c port/system.c port/disk.c port/save_slot.c
+set(alice_sources port/main.c port/replay.c port/video_common.c port/system.c port/disk.c port/save_slot.c
     port/media.c port/input.c port/gamepad.c port/pad_gyro.c port/pad_hints.c
     port/virtual_pad.c port/audio.c)
+if(ANDROID)
+  # Android is a library behind SDLActivity. The shared host keeps every
+  # platform service (files, time, events, module loading, packets); only the
+  # window, GL and gamma files below are replaced by native/android, which is
+  # why this branch returns before they are added.
+  add_library(alice SHARED ${alice_sources})
+else()
+  add_executable(alice ${alice_sources})
+endif()
 recovered(alice)
 target_link_libraries(alice PRIVATE engine SDL3_mixer::SDL3_mixer)
 if(EMSCRIPTEN)
   include(cmake/Web.cmake)
+  return()
+endif()
+if(ANDROID)
+  include(cmake/Android.cmake)
   return()
 endif()
 enable_testing()

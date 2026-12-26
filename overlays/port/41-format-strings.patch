@@ -1,0 +1,96 @@
+Format buffers are printed as data, not as format strings.
+Every site below formats into a buffer first and then hands that buffer
+to an output routine as if it were the format. A message containing a
+percent sign changes the output or reads the wrong arguments, and the
+NDK toolchain rejects the pattern as an error.
+
+--- a/common/class.cpp
++++ b/common/class.cpp
+@@ -288,9 +288,9 @@
+ 	va_end( argptr );
+ 
+ 	if ( class_file )
+-		fprintf( class_file, text );
++		fprintf( class_file, "%s", text );
+ 	else
+-		CLASS_DPrintf( text );
++		CLASS_DPrintf( "%s", text );
+ }
+ 
+ qboolean Class::inheritsFrom( const char *name ) {
+--- a/common/listener.cpp
++++ b/common/listener.cpp
+@@ -119,9 +119,9 @@
+ 	va_end( argptr );
+ 
+ 	if ( event_file )
+-		fprintf( event_file, text );
++		fprintf( event_file, "%s", text );
+ 	else
+-		EVENT_Printf( text );
++		EVENT_Printf( "%s", text );
+ }
+ 
+ EventVar::EventVar( const char *text ) : intValue(0), floatValue(0) {
+--- a/cgame/cg_predict.c
++++ b/cgame/cg_predict.c
+@@ -120,9 +120,9 @@
+ 		(float)cg.time / 1000.0f, passent, trace->fraction, trace->entityNum, reason ? reason : "" );
+ 
+ 	if ( cg_traceinfo->integer == 3 ) {
+-		cgi.DebugPrintf( text );
++		cgi.DebugPrintf( "%s", text );
+ 	} else {
+-		cgi.DPrintf( text );
++		cgi.DPrintf( "%s", text );
+ 	}
+ }
+ 
+--- a/cgame/cg_commands.cpp
++++ b/cgame/cg_commands.cpp
+@@ -1858,9 +1858,9 @@
+ 
+ 		if ( ( !cg_debugAnimWatch->integer ) || ( ( cg_debugAnimWatch->integer - 1 ) == cent->currentState.number ) ) {
+ 			if ( cg_debugAnim->integer == 2 ) {
+-				cgi.DebugPrintf( msg );
++				cgi.DebugPrintf( "%s", msg );
+ 			} else {
+-				cgi.Printf( msg );
++				cgi.Printf( "%s", msg );
+ 			}
+ 		}
+ 	}
+--- a/cgame/cg_modelanim.c
++++ b/cgame/cg_modelanim.c
+@@ -172,9 +172,9 @@
+ 
+ 		if ( ( !cg_debugAnimWatch->integer ) || ( ( cg_debugAnimWatch->integer - 1 ) == number ) ) {
+ 			if ( cg_debugAnim->integer == 2 ) {
+-				cgi.DebugPrintf( msg );
++				cgi.DebugPrintf( "%s", msg );
+ 			} else {
+-				cgi.Printf( msg );
++				cgi.Printf( "%s", msg );
+ 			}
+ 		}
+ 	}
+--- a/qcommon/tiki_main.cpp
++++ b/qcommon/tiki_main.cpp
+@@ -212,7 +212,7 @@
+ 		vsprintf( text, fmt, argptr );
+ 		va_end( argptr );
+ 
+-		Com_DPrintf( text );
++		Com_DPrintf( "%s", text );
+ 	}
+ }
+ 
+@@ -229,7 +229,7 @@
+ 		return;
+ 	}
+ 
+-	Com_DPrintf( text );
++	Com_DPrintf( "%s", text );
+ }
+ 
+ tancache_t *TIKI_FindAnim( const char *path ) {

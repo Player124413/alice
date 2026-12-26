@@ -16,3 +16,15 @@ __pycache__/
 *.pdb
 /.wrangler/
 /deploy/.wrangler/
+
+# Android build outputs and local SDK configuration.
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/.cxx/
+/android/local.properties
+/android/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks

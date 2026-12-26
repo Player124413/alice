@@ -36,6 +36,52 @@ For a layout check without starting the game, use `build/port/alice --check-data
 
 `just port` builds and tests both modules with the host. [The port stager](tools/stage_port.py) exports the pinned source to a temporary directory and applies the [source overlays](overlays/README.md) to produce `build/port/source`. It omits an unused splash routine that embeds art from the Windows executable. In-game loading screens read the mounted media. The two shared libraries retain separate globals. A native C host loads both twice and verifies the API tables, callbacks and shared entity size.
 
+## Build the Android app
+
+The Android build produces one APK for 32-bit (`armeabi-v7a`) and 64-bit (`arm64-v8a`) devices. It needs a JDK 17, Gradle 8.11, Android SDK 35, NDK 28.2.13676358, CMake and Ninja, plus Python 3.13 for the stager. The repository does not carry a Gradle wrapper binary: open `android/` in Android Studio, or run `gradle wrapper` once, if you prefer `./gradlew`. Point `ANDROID_HOME` at the SDK and put its `cmake` and `ninja` on the path, for example with `sdkmanager` and Android Studio's bundled tools.
+
+```sh
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+just android              # debug APK, both ABIs
+just android arm64-v8a    # one ABI, faster to link
+just android-test         # host tests for the layout model and the governor
+just android-install      # adb install, then start the launcher
+```
+
+Gradle drives CMake from [`native/CMakeLists.txt`](native/CMakeLists.txt); the Android-only pieces live in [`native/cmake/Android.cmake`](native/cmake/Android.cmake) and [`native/android`](native/android). The layout is:
+
+- `native/android/gles.h`, `gl.c`: the OpenGL ES 2.0 shim. The recovered renderer calls 64 distinct desktop GL entry points; the shim keeps the hardware state calls, feeds one vertex stream to a single shader pair, reproduces the fixed-function stage operations through uniforms, and leaves everything else to the driver. `stage_port.py --gles` binds `qgl*` against this header instead of `SDL_opengl.h`.
+- `native/android/targets.c`: an offscreen colour texture at `r_renderScale`, a packed depth/stencil renderbuffer, a filtered resolve and a gamma-aware present quad. Desktop used `GL_EXT_framebuffer_blit` and attribute stacks, neither of which exists in ES 2.0.
+- `native/android/quality.{c,h}`: the preset ladder and the frame-budget governor. It is engine free so the host tests can exercise it.
+- `native/android/touch_layout.{c,h}`, `touch.c`: the on-screen control model, gesture rules, the editor and the virtual gamepad bridge.
+- `native/android/alice_android.c`, `platform.c`, `video.c`, `gamma.c`: JNI surface, module loading from the APK, EGL window, and the engine's 256-entry gamma ramp applied in the present pass.
+
+Game data is not bundled. The launcher copies the player's own installation into app storage once, because Android's document providers do not expose a path a native engine can `open()`. The engine then finds `base/pak0.pk3` or `bin/base/pak0.pk3` inside that copy, exactly as on the desktop.
+
+The picker only returns one folder and players pick whichever one they see first, so the import accepts all three shapes. [`DataLayout`](android/app/src/main/java/dev/banteg/alice/DataLayout.java) decides from the picked folder's name and direct children where the copy lands: the installation root (it contains `base/` or `bin/`) is copied as is, a folder named `base`, or one that holds `pak0.pk3` directly, is copied into `base/`, and a folder named `bin` is copied into `bin/`. Picking `base` therefore produces `gamedata/base/pak0.pk3`, not `gamedata/pak0.pk3`. If the paks still end up nested — a copy that kept the installer's own folder — [`GameData.resolve`](android/app/src/main/java/dev/banteg/alice/GameData.java) looks three levels down and `--data` points at the directory it finds. A failed import reports the picked name, the entries the provider returned and how many files reached app storage, because a provider that hands back nothing is the usual reason a folder "with `pak0.pk3` in it" imports empty.
+
+The layout decision is plain Java and [`DataLayoutTest`](android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java) covers it with `just android-jvm-test` (or `gradle testDebugUnitTest`); CI runs it before the NDK build.
+
+Two build details are easy to break:
+
+- SDL must be a shared library and `getLibraries()` must list `SDL3` **before** the app library. `SDLActivity` dlopens the last entry and looks for `SDL_main` there, while the JNI glue lives in `libSDL3.so`.
+- Game and client stay separate shared objects resolved from `nativeLibraryDir` (passed as `--library-dir`), so `useLegacyPackaging` must stay `true` and the files must be extracted from the APK.
+
+`tests/test_android.py` checks the ABIs, the launcher's `--library-dir`, the absence of a network permission, the ES binding coverage of every `qgl*` the renderer calls, and runs the C unit tests.
+
+[`.github/workflows/android.yml`](.github/workflows/android.yml) is the only machine that has to build the APK. It installs JDK 17, SDK 35, NDK 28.2.13676358 and CMake 3.22.1 with `sdkmanager`, fetches the pinned reconstruction, runs `tools/android_test.sh`, and then runs `assembleDebug assembleRelease` for `armeabi-v7a` and `arm64-v8a`. A failing step publishes the tail of the Gradle log as annotations on the run page.
+
+Before the APKs are uploaded, the last step reads them back with `unzip` and `aapt2` and fails the run unless each APK carries `lib/{armeabi-v7a,arm64-v8a}/lib{alice,SDL3,game,client,c++_shared}.so`, `classes.dex`, the manifest and a resource table; the package is `dev.banteg.alice` with `minSdk` of at least 21 and both ABIs in `native-code`; and only the debug build is debuggable. The `alice-android-apk` artifact then holds exactly the two APKs that were inspected, and `build-logs` keeps `build.log` and `sdk.log`.
+
+Verify the checks locally the same way once an APK exists:
+
+```sh
+unzip -Z1 android/app/build/outputs/apk/debug/*.apk | grep '^lib/'
+$aapt2 dump badging android/app/build/outputs/apk/debug/*.apk | head -20
+```
+
 ## WebAssembly
 
 Cloudflare Pages builds [alice.banteg.xyz](https://alice.banteg.xyz/) from `main` in the `alice` project. The GitHub integration runs [`bash tools/pages.sh`](tools/pages.sh) and publishes only `build/pages`. Set `SKIP_DEPENDENCY_INSTALL=true` in production so Pages skips `pip install .` and lets the script install its own build tools. Preview deployments are disabled. Keep the [published file list](tools/web_assets.sh) in sync with [Web.cmake](native/cmake/Web.cmake). The cloud build needs no retail files.
