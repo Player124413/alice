@@ -132,26 +132,41 @@ jobs:
             # The APK can carry a library that loads but exports nothing, which
             # is what a missing JNI entry point and a hidden module entry look
             # like on the device: UnsatisfiedLinkError from a lifecycle callback.
+            # Names lose the @VERSION suffix some libraries add; SDL only has to
+            # look like the real SDL, since its JNI table registers itself.
             if [ -n "$NM" ]; then
               symbols=$(mktemp -d)
               unzip -o -q "$apk" 'lib/*/*.so' -d "$symbols"
               for abi in armeabi-v7a arm64-v8a; do
-                for want in \
-                  "alice:SDL_main" \
-                  "alice:Java_dev_banteg_alice_NativeBridge_controlLabel" \
-                  "alice:Java_dev_banteg_alice_NativeBridge_pointer" \
-                  "alice:Java_dev_banteg_alice_NativeBridge_snapshot" \
-                  "SDL3:SDL_GetVersion" \
-                  "game:GetGameAPI" \
-                  "client:GetCGameAPI"; do
+                list="$symbols/lib/$abi/libalice.so"
+                if [ -f "$list" ]; then
+                  names=$("$NM" -D --defined-only "$list" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')
+                  for symbol in SDL_main \
+                                Java_dev_banteg_alice_NativeBridge_controlLabel \
+                                Java_dev_banteg_alice_NativeBridge_pointer \
+                                Java_dev_banteg_alice_NativeBridge_snapshot; do
+                    echo "$names" | grep -qx "$symbol" \
+                      || note "$apk: libalice.so ($abi) does not export $symbol"
+                  done
+                else
+                  note "$apk: no libalice.so for $abi"
+                fi
+                for want in "game:GetGameAPI" "client:GetCGameAPI"; do
                   so="$symbols/lib/$abi/lib${want%%:*}.so"
-                  symbol=${want##*:}
                   [ -f "$so" ] || { note "$apk: no $so"; continue; }
-                  if ! "$NM" -D --defined-only "$so" 2>/dev/null | awk '{print $NF}' \
-                       | grep -qx "$symbol"; then
-                    note "$apk: lib${want%%:*}.so ($abi) does not export $symbol"
-                  fi
+                  "$NM" -D --defined-only "$so" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//' \
+                    | grep -qx "${want##*:}" \
+                    || note "$apk: lib${want%%:*}.so ($abi) does not export ${want##*:}"
                 done
+                so="$symbols/lib/$abi/libSDL3.so"
+                if [ -f "$so" ]; then
+                  count=$("$NM" -D --defined-only "$so" 2>/dev/null | awk '{print $NF}' \
+                            | sed 's/@.*//' | grep -c '^SDL_')
+                  [ "$count" -ge 100 ] \
+                    || note "$apk: libSDL3.so ($abi) exports only $count SDL symbols"
+                else
+                  note "$apk: no libSDL3.so for $abi"
+                fi
               done
               rm -rf "$symbols"
             else
