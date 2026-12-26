@@ -155,10 +155,10 @@ typedef struct {
     char *out;
     size_t at, size;
     int frames;
-} trace_t;
+} alice_trace_t;
 
-static _Unwind_Reason_Code trace_frame(struct _Unwind_Context *context, void *argument) {
-    trace_t *trace = argument;
+static _Unwind_Reason_Code alice_unwind_frame(struct _Unwind_Context *context, void *argument) {
+    alice_trace_t *trace = (alice_trace_t *)argument;
     if (trace->frames >= 24 || trace->at + 96 >= trace->size) return _URC_END_OF_STACK;
     uintptr_t address = (uintptr_t)_Unwind_GetIP(context);
     if (!address) return _URC_NO_REASON;
@@ -182,9 +182,9 @@ static _Unwind_Reason_Code trace_frame(struct _Unwind_Context *context, void *ar
     return _URC_NO_REASON;
 }
 
-static size_t put_trace(char *out, size_t at, size_t size) {
-    trace_t trace = {out, at, size, 0};
-    _Unwind_Backtrace(trace_frame, &trace);
+static size_t alice_put_trace(char *out, size_t at, size_t size) {
+    alice_trace_t trace = {out, at, size, 0};
+    _Unwind_Backtrace(alice_unwind_frame, &trace);
     return trace.at;
 }
 
@@ -219,7 +219,7 @@ static void fault_handler(int sig, siginfo_t *info, void *context) {
             // Frames first: the console tail is the bulky part and the trace is
             // the part that names the frame which died.
             char trace[4096];
-            size_t traced = put_trace(trace, 0, sizeof(trace));
+            size_t traced = alice_put_trace(trace, 0, sizeof(trace));
             ssize_t ignored = write(fd, header, at);
             ignored = write(fd, trace, traced);
             static const char divider[] = "\n\n--- engine output ---\n";
