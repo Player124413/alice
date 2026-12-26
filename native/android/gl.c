@@ -303,10 +303,24 @@ static int stage(int unit) {
 
 // The renderer picks its own texture numbers. ES 2.0 requires names from
 // glGenTextures, so translate them and keep the engine's numbering.
+static GLuint bound[2];  // driver texture names per unit, as bound
 void AliceGL_BindTexture(GLenum target, GLuint name) {
     if (name >= (GLuint)SDL_arraysize(state.textures)) Sys_Error("Bad texture number %u", name);
     if (name && !state.textures[name]) glGenTextures(1, &state.textures[name]);
     glBindTexture(target, state.textures[name]);
+    if (state.unit >= 0 && state.unit < 2) bound[state.unit] = state.textures[name];
+}
+
+// The platform's own passes (the resolve in targets.c) bind their real texture
+// names straight to the driver while the renderer skips a bind when it thinks
+// the texture is already current. Put the driver back on the names the shim
+// handed out, and on the unit the renderer last selected.
+void AliceGL_RestoreTexture(void) {
+    for (int unit = 0; unit < 2; ++unit) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, bound[unit]);
+    }
+    glActiveTexture(GL_TEXTURE0 + (state.unit >= 0 && state.unit < 2 ? state.unit : 0));
 }
 void AliceGL_DeleteTextures(GLsizei count, const GLuint *names) {
     for (GLsizei i = 0; i < count; ++i) {

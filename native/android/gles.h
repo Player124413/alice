@@ -206,10 +206,13 @@
 #endif
 
 // Redirect the calls ES 2.0 does not provide, or provides with different
-// arguments, to the shim. Everything else (glBindTexture, glBlendFunc,
-// glDepthFunc, glCullFace, glColorMask, glStencilOp, glTexParameterf,
-// glPolygonOffset, glFinish, glFlush, glGetString, glGetIntegerv) goes
-// straight to the driver.
+// arguments, to the shim. Everything else (glBlendFunc, glDepthFunc,
+// glCullFace, glColorMask, glStencilOp, glTexParameterf, glPolygonOffset,
+// glFinish, glFlush, glGetString, glGetIntegerv) goes straight to the driver.
+//
+// Note that the redirected names below take GL names the shim generated and
+// keep an eye on texture stages: a file that owns real driver names has to
+// #undef them and talk to the driver (targets.c does, for the present pass).
 #define glClearDepth AliceGL_ClearDepth
 #define glDepthRange AliceGL_DepthRange
 #define glEnable AliceGL_Enable
@@ -231,6 +234,10 @@ void AliceGL_Init(void);
 void AliceGL_Shutdown(void);
 void AliceGL_PresentTexture(GLuint texture, int width, int height);
 bool AliceGL_Ready(void);
+
+// Hand the driver back the textures and active unit the shim last bound, for
+// platform passes that reach the driver directly (targets.c).
+void AliceGL_RestoreTexture(void);
 
 // Restore the shim's program, buffers and attribute layout after another
 // pass (the present shader) has used the context.

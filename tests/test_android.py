@@ -187,16 +187,23 @@ class AndroidBuildShapeTests(unittest.TestCase):
         self.assertIn("finish()", activity)
 
     def test_ci_checks_the_native_exports(self):
+        """An APK can carry libraries that load and export nothing.
+
+        SDL registers its JNI table from JNI_OnLoad, so the build only asks for
+        a healthy number of SDL entry points rather than a specific name, and
+        names lose the @VERSION suffix the NDK version script adds.
+        """
         workflow = (ROOT / ".github/workflows/android.yml").read_text()
         self.assertIn("llvm-nm", workflow)
+        self.assertIn("sed 's/@.*//'", workflow)
         for symbol in (
             "Java_dev_banteg_alice_NativeBridge_controlLabel",
             "SDL_main",
-            "SDL_GetVersion",
             "GetGameAPI",
             "GetCGameAPI",
         ):
             self.assertIn(symbol, workflow)
+        self.assertIn("grep -c '^SDL_'", workflow)
 
     def test_manifest_requires_no_network_permission(self):
         manifest = (ROOT / "android/app/src/main/AndroidManifest.xml").read_text()
@@ -240,6 +247,37 @@ class AndroidBuildShapeTests(unittest.TestCase):
 
         missing = sorted(c for c in calls & core if c not in provided)
         self.assertEqual(missing, [])
+
+    def test_platform_passes_bypass_the_shim_texture_names(self):
+        """targets.c owns real GL names, so the shim's remaps must not apply.
+
+        gles.h redirects glBindTexture and friends to the shim, which keeps the
+        engine's texture numbering and hands back driver names it generated
+        itself. The resolve pass binds the scene texture it allocated, so a
+        redirected bind looked that number up in the engine's table, generated
+        an empty texture and presented it: the scene never reached the screen
+        and every frame was black on device.
+        """
+        gles = (ROOT / "native/android/gles.h").read_text()
+        remapped = set(re.findall(r"^#define\s+(gl\w+)\s+AliceGL_", gles, re.M))
+        self.assertIn("glBindTexture", remapped)
+        targets = (ROOT / "native/android/targets.c").read_text()
+        undefined = set(re.findall(r"^#undef\s+(gl\w+)", targets, re.M))
+        # These adapt their arguments and never own a name, so the pass keeps
+        # the shim versions for the RGB readback and the index narrowing.
+        adapting = {"glReadPixels", "glDrawElements", "glClearDepth", "glDepthRange"}
+        body = "\n".join(line.split("//")[0] for line in targets.splitlines())
+        for name in sorted(remapped - adapting):
+            if re.search(r"\b%s\b" % name, body):
+                self.assertIn(name, undefined,
+                              "%s reaches the shim in targets.c; #undef it" % name)
+        # Binding the scene behind the shim's back means the shim has to be
+        # told to rebind before the renderer draws again, and the renderer does
+        # skip binds it thinks are already current.
+        self.assertIn("AliceGL_RestoreTexture();", targets)
+        self.assertIn("void AliceGL_RestoreTexture(void);", gles)
+        self.assertIn("void AliceGL_RestoreTexture(void) {",
+                      (ROOT / "native/android/gl.c").read_text())
 
     def test_extension_pointers_have_definitions(self):
         """The five ARB/EXT pointers are defined by the renderer itself."""

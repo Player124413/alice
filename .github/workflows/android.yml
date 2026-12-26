@@ -65,6 +65,11 @@ jobs:
       - name: Host tests for the layout and governor
         run: ./tools/android_test.sh
 
+      - name: Port regression tests
+        # These read the sources and the workflow itself, so a renamed entry
+        # point or a stale build expectation fails here instead of on a phone.
+        run: python3 -m unittest tests.test_android
+
       - name: Build both ABIs
         working-directory: android
         run: |
