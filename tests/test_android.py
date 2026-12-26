@@ -285,6 +285,40 @@ class AndroidBuildShapeTests(unittest.TestCase):
         self.assertIn("backend: [shim, gl4es]", workflow)
         self.assertIn("-PaliceGlBackend=${{ matrix.backend }}", workflow)
 
+    def test_gl4es_api_covers_every_renderer_call(self):
+        """The gl4es header lists exactly the fixed-function calls used.
+
+        The gl4es backend compiles the renderer against the ES 2.0 header, which
+        has no OpenGL 1.x API, so android/gl4es_api.h carries the declarations.
+        A reference without a declaration fails that leg of the workflow with
+        "use of undeclared identifier"; this says so before the build starts,
+        which matters because the renderer is recovered source, not ours.
+        """
+        upstream = ROOT / ".local" / "upstream" / "src"
+        if not upstream.exists():
+            self.skipTest("pinned upstream source is not present")
+        declared = set(re.findall(
+            r"\b(gl[A-Za-z0-9]+)\s*\(",
+            (ROOT / "native/android/gl4es_api.h").read_text()))
+        referenced = set()
+        for path in upstream.rglob("*"):
+            if path.suffix.lower() not in (".c", ".cpp", ".inl"):
+                continue
+            if "win32" in path.parts:
+                continue
+            referenced |= {"gl" + name for name in re.findall(
+                r"\bqgl([A-Za-z0-9]+)\b", path.read_text("latin1"))}
+        # ES 2.0 declares these itself. The stager routes DrawBuffer through
+        # Targets_DrawBuffer, and the compiled-vertex-array pointers are defined
+        # by the renderer rather than called.
+        # QUAKE: glTextureEnvCombineExists is a capability flag the renderer keeps
+        # next to the pointers, not an entry point.
+        expected = referenced - set(ES2.split()) - {
+            "glDrawBuffer", "glLockArraysEXT", "glUnlockArraysEXT",
+            "glTextureEnvCombineExists"}
+        missing = sorted(expected - declared)
+        self.assertEqual(missing, [], "declare these in native/android/gl4es_api.h")
+
     def test_platform_passes_bypass_the_shim_texture_names(self):
         """targets.c owns real GL names, so the shim's remaps must not apply.
 
