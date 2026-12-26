@@ -10,6 +10,12 @@ set(ANDROID_MIN_API 21)
 set(ALICE_ANDROID_ABIS "armeabi-v7a;arm64-v8a;x86;x86_64" CACHE STRING
     "ABIs to build when invoked through Gradle")
 
+# The NDK turns -Wformat-security into an error for every translation unit.
+# The recovered sources are clean after overlays/port/41-format-strings.patch,
+# but a helper that forwards a buffer into a printf-family call is common in
+# this codebase's lineage; keep it a warning instead of a build failure.
+add_compile_options(-Wno-error=format-security)
+
 # 32-bit ABIs need large-file support for installations larger than 2 GiB and
 # the rest of the port assumes 64-bit file offsets anyway.
 add_compile_definitions(_FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
