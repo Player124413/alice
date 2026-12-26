@@ -65,7 +65,18 @@ Two build details are easy to break:
 - SDL must be a shared library and `getLibraries()` must list `SDL3` **before** the app library. `SDLActivity` dlopens the last entry and looks for `SDL_main` there, while the JNI glue lives in `libSDL3.so`.
 - Game and client stay separate shared objects resolved from `nativeLibraryDir` (passed as `--library-dir`), so `useLegacyPackaging` must stay `true` and the files must be extracted from the APK.
 
-CI builds both ABIs with `just android`; `tests/test_android.py` checks the ABIs, the launcher's `--library-dir`, the absence of a network permission, the ES binding coverage of every `qgl*` the renderer calls, and runs the C unit tests.
+`tests/test_android.py` checks the ABIs, the launcher's `--library-dir`, the absence of a network permission, the ES binding coverage of every `qgl*` the renderer calls, and runs the C unit tests.
+
+[`.github/workflows/android.yml`](.github/workflows/android.yml) is the only machine that has to build the APK. It installs JDK 17, SDK 35, NDK 28.2.13676358 and CMake 3.22.1 with `sdkmanager`, fetches the pinned reconstruction, runs `tools/android_test.sh`, and then runs `assembleDebug assembleRelease` for `armeabi-v7a` and `arm64-v8a`. A failing step publishes the tail of the Gradle log as annotations on the run page.
+
+Before the APKs are uploaded, the last step reads them back with `unzip` and `aapt2` and fails the run unless each APK carries `lib/{armeabi-v7a,arm64-v8a}/lib{alice,SDL3,game,client,c++_shared}.so`, `classes.dex`, the manifest and a resource table; the package is `dev.banteg.alice` with `minSdk` of at least 21 and both ABIs in `native-code`; and only the debug build is debuggable. The `alice-android-apk` artifact then holds exactly the two APKs that were inspected, and `build-logs` keeps `build.log` and `sdk.log`.
+
+Verify the checks locally the same way once an APK exists:
+
+```sh
+unzip -Z1 android/app/build/outputs/apk/debug/*.apk | grep '^lib/'
+$aapt2 dump badging android/app/build/outputs/apk/debug/*.apk | head -20
+```
 
 ## WebAssembly
 
