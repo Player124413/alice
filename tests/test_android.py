@@ -1,0 +1,147 @@
+"""The Android port's device-independent logic runs on the build machine.
+
+The touch layout model and the frame-budget governor are plain C with no SDL
+or GL dependency, so a host compiler can exercise them. That covers the parts
+most likely to regress silently: gesture ownership, preset and editor clamping,
+layout text round-trips, and the resolution ladder that keeps the frame rate
+steady. Everything that needs EGL or a real touchscreen is out of scope here.
+"""
+
+import re
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "tools" / "android_test.sh"
+COMPILER = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+
+
+@unittest.skipUnless(COMPILER, "no host C compiler")
+class AndroidLogicTests(unittest.TestCase):
+    def test_layout_and_governor(self):
+        result = subprocess.run(
+            [str(SCRIPT)], capture_output=True, text=True, timeout=120
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("touch layout: PASS", result.stdout)
+        self.assertIn("frame governor: PASS", result.stdout)
+
+
+class AndroidBuildShapeTests(unittest.TestCase):
+    """Checks that do not need a toolchain at all."""
+
+    def test_gradle_lists_both_abis(self):
+        properties = (ROOT / "android" / "gradle.properties").read_text()
+        line = next(
+            row for row in properties.splitlines() if row.startswith("aliceAbis=")
+        )
+        abis = line.split("=", 1)[1].split(",")
+        self.assertIn("armeabi-v7a", abis)
+        self.assertIn("arm64-v8a", abis)
+
+    def test_launcher_passes_the_native_library_directory(self):
+        activity = (
+            ROOT / "android/app/src/main/java/dev/banteg/alice/AliceActivity.java"
+        ).read_text()
+        self.assertIn("--library-dir", activity)
+        self.assertIn("nativeLibraryDir", activity)
+
+    def test_manifest_requires_no_network_permission(self):
+        manifest = (ROOT / "android/app/src/main/AndroidManifest.xml").read_text()
+        self.assertNotIn("android.permission.INTERNET", manifest)
+
+    def test_gles_bindings_cover_the_renderer(self):
+        """Every core qgl name the renderer calls resolves on ES 2.0.
+
+        stage_port.py --gles turns each qgl* binding into a direct gl* call or
+        a Targets_* wrapper. Extension pointers (ARB/EXT) are different: the
+        renderer defines those itself and video.c assigns them, so they are
+        checked separately.
+        """
+        upstream = ROOT / ".local" / "upstream" / "src"
+        if not upstream.exists():
+            self.skipTest("pinned upstream source is not present")
+        qgl = (upstream / "renderer" / "qgl.h").read_bytes()
+        start = qgl.index(b"// extensions will")
+        end = qgl.index(b"// windows systems", start)
+        core = {
+            "gl" + name.decode()
+            for name in re.findall(rb"\*\s*qgl(\w+)\s*\)", qgl[end:])
+        }
+        calls = set()
+        for path in upstream.rglob("*"):
+            if path.suffix.lower() not in (".c", ".cpp", ".h", ".inl"):
+                continue
+            if "win32" in path.parts or path.name == "qgl.h":
+                continue
+            for name in re.findall(r"\bqgl(\w+)\s*\(", path.read_text("latin1")):
+                calls.add("gl" + name)
+
+        gles = (ROOT / "native" / "android" / "gles.h").read_text()
+        provided = set(re.findall(r"#define\s+(gl\w+)", gles))
+        provided |= set(re.findall(r"\b(gl\w+)\s*\(", gles))
+        provided |= set(ES2.split())
+        # bind_gl maps four names onto Targets_* wrappers instead of gl*.
+        for name in ("DrawBuffer", "Viewport", "Scissor", "ReadPixels"):
+            if "Targets_" + name in (ROOT / "native/android/targets.c").read_text():
+                provided.add("gl" + name)
+
+        missing = sorted(c for c in calls & core if c not in provided)
+        self.assertEqual(missing, [])
+
+    def test_extension_pointers_have_definitions(self):
+        """The five ARB/EXT pointers are defined by the renderer itself."""
+        upstream = ROOT / ".local" / "upstream" / "src"
+        if not upstream.exists():
+            self.skipTest("pinned upstream source is not present")
+        init = (upstream / "renderer" / "tr_init.c").read_text("latin1")
+        for name in ("qglMultiTexCoord2fARB", "qglActiveTextureARB",
+                     "qglClientActiveTextureARB", "qglLockArraysEXT",
+                     "qglUnlockArraysEXT", "qglTextureEnvCombineExists"):
+            self.assertIn(name, init)
+        video = (ROOT / "native" / "android" / "video.c").read_text()
+        for name in ("qglMultiTexCoord2fARB", "qglActiveTextureARB",
+                     "qglClientActiveTextureARB"):
+            self.assertIn(name, video)
+
+
+ES2 = """
+glActiveTexture glAttachShader glBindAttribLocation glBindBuffer
+glBindFramebuffer glBindRenderbuffer glBindTexture glBlendColor
+glBlendEquation glBlendFunc glBufferData glBufferSubData
+glCheckFramebufferStatus glClear glClearColor glClearDepthf glClearStencil
+glColorMask glCompileShader glCompressedTexImage2D glCompressedTexSubImage2D
+glCopyTexImage2D glCopyTexSubImage2D glCreateProgram glCreateShader glCullFace
+glDeleteBuffers glDeleteFramebuffers glDeleteProgram glDeleteRenderbuffers
+glDeleteShader glDeleteTextures glDepthFunc glDepthMask glDepthRangef
+glDetachShader glDisable glDisableVertexAttribArray glDrawArrays glDrawElements
+glEnable glEnableVertexAttribArray glFinish glFlush glFramebufferRenderbuffer
+glFramebufferTexture2D glFrontFace glGenBuffers glGenFramebuffers
+glGenRenderbuffers glGenTextures glGenerateMipmap glGetActiveAttrib
+glGetActiveUniform glGetAttachedShaders glGetAttribLocation glGetBooleanv
+glGetBufferParameteriv glGetError glGetFloatv
+glGetFramebufferAttachmentParameteriv glGetIntegerv glGetProgramInfoLog
+glGetProgramiv glGetRenderbufferParameteriv glGetShaderInfoLog
+glGetShaderPrecisionFormat glGetShaderSource glGetShaderiv glGetString
+glGetTexParameterfv glGetTexParameteriv glGetUniformLocation glGetUniformfv
+glGetUniformiv glGetVertexAttribfv glGetVertexAttribiv glHint glIsBuffer
+glIsEnabled glIsFramebuffer glIsProgram glIsRenderbuffer glIsShader glIsTexture
+glLineWidth glLinkProgram glPixelStorei glPolygonOffset glReadPixels
+glReleaseShaderCompiler glRenderbufferStorage glSampleCoverage glScissor
+glShaderSource glStencilFunc glStencilFuncSeparate glStencilMask
+glStencilMaskSeparate glStencilOp glStencilOpSeparate glTexImage2D
+glTexParameterf glTexParameterfv glTexParameteri glTexParameteriv
+glTexSubImage2D glUniform1f glUniform1fv glUniform1i glUniform1iv glUniform2f
+glUniform2fv glUniform2i glUniform2iv glUniform3f glUniform3fv glUniform3i
+glUniform3iv glUniform4f glUniform4fv glUniform4i glUniform4iv
+glUniformMatrix2fv glUniformMatrix3fv glUniformMatrix4fv glUseProgram
+glValidateProgram glVertexAttrib1f glVertexAttrib1fv glVertexAttrib2f
+glVertexAttrib2fv glVertexAttrib3f glVertexAttrib3fv glVertexAttrib4f
+glVertexAttrib4fv glVertexAttribPointer glViewport
+"""
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -194,6 +194,23 @@ The renderer closes gaps between neighboring surfaces at map load. These can sho
 
 Alice plays stereo audio through the system device. EAX, hardware reverb and speaker-specific effects are unsupported. The mixer keeps 16-bit effects at their source precision by default. `+set s_loadas8bit 1` enables the original conversion.
 
+## Play on Android
+
+The Android build runs the same engine, renderer, server and both game modules as the desktop port, drawn through an OpenGL ES 2.0 compatibility layer, and ships as one APK that installs on both 32-bit and 64-bit phones.
+
+The launcher is a separate screen and does not use the game's menus:
+
+- **Game data.** Tap **Import folder** and choose your Alice installation — the folder that contains `base/pak0.pk3`, or its `bin` folder for the 2011 release. Android's scoped storage does not give a native engine a usable path, so the launcher copies the folder once into app storage and the engine runs against that copy. **Verify** lists any missing package, and **Remove** deletes the copy; saves stay in the profile. Nothing is downloaded, and the app requests no network permission.
+- **Graphics.** *Performance*, *Balanced* and *Quality* pin the resolution scale and detail knobs; *Balanced* also follows the frame budget while you play, dropping the render scale in heavy rooms instead of dropping frames. The frame target follows your display (60, 90, 120 Hz or unlimited).
+- **Touch controls.** Pick *Classic*, *Compact*, *Thumb* or *Lefty*. While playing, tap with three fingers to open the layout editor: drag any control, pinch to resize, fade the overlay, cycle presets, and **Done** saves the layout into the profile.
+- **Language.** English, German, French or Spanish on the 2011 release. The disc edition always plays in English.
+
+Controls are drawn in the game's brass-and-bone palette: two thumb sticks (move, look), jump, attack, secondary attack, use, quicksave and quickload, item cycling, pause and the cat. They feed the same SDL virtual gamepad the desktop port uses for scripted controllers, so bindings, dead zones, look acceleration and the gamepad cursor behave identically. A physical controller still works and takes over while it is connected.
+
+Phones that cannot hold the target rate do not stutter: the governor lowers the render scale first, then particle distance, level of detail and subdivision, and raises them again after a long stretch of headroom. The overlay can show frame time, resolution scale and the current tier (`+set r_mobileStats 1`).
+
+Known limits: the game data must be copied into app storage once (roughly 0.6 GB for the disc edition, 1.5 GB for the 2011 release); gamma and brightness are applied by the present pass because phones have no hardware gamma table; and MSAA is unavailable, so the port uses the supersampling path (`r_renderScale`, `r_ssaa`). See [building the Android app](DEVELOPING.md#build-the-android-app).
+
 ## Credits and sources
 
 - **Original game.** Rogue Entertainment developed *American McGee’s Alice*. Electronic Arts published it in 2000.

@@ -30,6 +30,24 @@ web:
     emcmake cmake -S native -B build/wasm -G Ninja -DCMAKE_BUILD_TYPE=Release -DALICE_SDL_ARCHIVES="${ALICE_SDL_ARCHIVES:-}" -DALICE_CODEC_ARCHIVES="${ALICE_CODEC_ARCHIVES:-}"
     cmake --build build/wasm
 
+# Build the Android APK (debug signing). Needs JDK 17, SDK 35, NDK 28.2.13676358, CMake, Ninja.
+android abis="armeabi-v7a,arm64-v8a":
+    cd android && gradle -PaliceAbis={{abis}} assembleDebug
+    @echo "APK: android/app/build/outputs/apk/debug/app-debug.apk"
+
+# Build an installable release APK for the ABIs picked above.
+android-release abis="armeabi-v7a,arm64-v8a":
+    cd android && gradle -PaliceAbis={{abis}} assembleRelease
+
+# Host tests for the touch layout and the frame governor.
+android-test:
+    ./tools/android_test.sh
+
+# Install on a connected device and start the launcher.
+android-install:
+    adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+    adb shell am start -n dev.banteg.alice/.LauncherActivity
+
 # Serve only the compiled player on loopback. The port is part of the save origin.
 web-serve port="8080": web
     uv run --frozen python -m http.server {{port}} --bind 127.0.0.1 --directory build/wasm/site
