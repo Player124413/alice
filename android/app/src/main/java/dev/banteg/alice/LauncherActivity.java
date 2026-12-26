@@ -55,11 +55,21 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLog.install(this);
         settings = new Settings(this);
         dataDir = new File(settings.gameDataDir(this));
         setContentView(buildUi());
         refreshData();
+        showLastCrash();
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // A run that dies brings the launcher back to the front; the report is
+        // ready by then, so the player sees why instead of a closed window.
+        showLastCrash();
     }
 
     // ---------------------------------------------------------------- layout
@@ -89,6 +99,9 @@ public class LauncherActivity extends Activity {
         dataButtons.addView(button("Import folder", v -> pickFolder()), weight());
         dataButtons.addView(button("Verify", v -> verifyData()), weight());
         dataButtons.addView(button("Remove", v -> confirmRemove()), weight());
+        LinearLayout logRow = row();
+        dataCard.addView(logRow, match());
+        logRow.addView(button("Last log", v -> showReport()), weight());
         root.addView(dataCard, match());
 
         root.addView(section("Graphics"));
@@ -419,6 +432,54 @@ public class LauncherActivity extends Activity {
                     refreshData();
                 })
                 .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------- diagnostics
+
+    /**
+     * A run that died leaves a report behind; showing it on the next start is
+     * the only way a player can tell us what happened, because the app has no
+     * visible console on a phone.
+     */
+    private void showLastCrash() {
+        if (!CrashLog.hasCrash(this)) return;
+        File file = CrashLog.crashFile(this);
+        long stamp = file.length() * 31 + file.lastModified();
+        // Coming back from a run that died shows the report at once, without
+        // showing the same report again on every resume.
+        if (stamp == shownCrash) return;
+        shownCrash = stamp;
+        showReport();
+    }
+
+    private long shownCrash;
+
+    private void showReport() {
+        String report = CrashLog.report(this);
+        if (report.isEmpty()) {
+            Toast.makeText(this, "Nothing recorded yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        TextView body = label(report, 11, BONE, Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        int pad = dp(14);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setPadding(pad, pad, pad, pad);
+        scroll.addView(body, match());
+        new AlertDialog.Builder(this)
+                .setTitle("Last run")
+                .setView(scroll)
+                .setPositiveButton("Copy", (dialog, which) -> {
+                    android.content.ClipboardManager clipboard =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Alice log", report));
+                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNeutralButton("Clear", (dialog, which) -> CrashLog.clear(this))
+                .setNegativeButton("Close", null)
                 .show();
     }
 

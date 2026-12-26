@@ -121,6 +121,33 @@ class AndroidBuildShapeTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/android.yml").read_text()
         self.assertIn("testDebugUnitTest", workflow)
 
+    def test_crashes_are_recorded_and_shown(self):
+        """A phone has no terminal, so a failure has to leave a file behind.
+
+        Native fatal errors, native fault signals and Java exceptions all write
+        the same crash.txt, the engine mirrors its console into alice.log, and
+        the launcher offers the result instead of closing silently.
+        """
+        java = ROOT / "android/app/src/main/java/dev/banteg/alice"
+        crash = (java / "CrashLog.java").read_text()
+        native = (ROOT / "native/android/platform.c").read_text()
+        system = (ROOT / "native/port/system.c").read_text()
+
+        self.assertIn('"crash.txt"', crash)
+        self.assertIn('"alice.log"', crash)
+        self.assertIn("setDefaultUncaughtExceptionHandler", crash)
+        self.assertIn("CrashLog.install(this)", (java / "AliceActivity.java").read_text())
+        self.assertIn("CrashLog.install(this)", (java / "LauncherActivity.java").read_text())
+        self.assertIn("showLastCrash()", (java / "LauncherActivity.java").read_text())
+        self.assertIn('"Last log"', (java / "LauncherActivity.java").read_text())
+
+        self.assertIn("AliceAndroidLog", system)
+        self.assertIn("--- clean exit ---", system)
+        self.assertIn("fault_handler", native)
+        self.assertIn("SA_SIGINFO", native)
+        for sig in ("SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGABRT"):
+            self.assertIn(sig, native)
+
     def test_manifest_requires_no_network_permission(self):
         manifest = (ROOT / "android/app/src/main/AndroidManifest.xml").read_text()
         self.assertNotIn("android.permission.INTERNET", manifest)

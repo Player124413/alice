@@ -62,6 +62,12 @@ Game data is not bundled. The launcher copies the player's own installation into
 
 The picker only returns one folder and players pick whichever one they see first, so the import accepts all three shapes. [`DataLayout`](android/app/src/main/java/dev/banteg/alice/DataLayout.java) decides from the picked folder's name and direct children where the copy lands: the installation root (it contains `base/` or `bin/`) is copied as is, a folder named `base`, or one that holds `pak0.pk3` directly, is copied into `base/`, and a folder named `bin` is copied into `bin/`. Picking `base` therefore produces `gamedata/base/pak0.pk3`, not `gamedata/pak0.pk3`. If the paks still end up nested — a copy that kept the installer's own folder — [`GameData.resolve`](android/app/src/main/java/dev/banteg/alice/GameData.java) looks three levels down and `--data` points at the directory it finds. A failed import reports the picked name, the entries the provider returned and how many files reached app storage, because a provider that hands back nothing is the usual reason a folder "with `pak0.pk3` in it" imports empty.
 
+### When it crashes
+
+A phone has no terminal, so every failure writes a file the launcher can show. Native fatal errors (`Sys_Error`) and fault signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`) write `crash.txt` in the profile directory with the reason, the signal and address, and the tail of the engine console; Java exceptions go through `CrashLog.install` into the same file. The engine also mirrors its console into `alice.log`, capped at 4 MB, which is what is left when Android kills the process before it can say anything.
+
+The launcher shows `crash.txt` as soon as it comes back to the front after a failed run, and the **Last log** button opens either file with a Copy action. That is the report to attach to a bug: it names the failing step instead of the app just closing.
+
 The layout decision is plain Java and [`DataLayoutTest`](android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java) covers it with `just android-jvm-test` (or `gradle testDebugUnitTest`); CI runs it before the NDK build.
 
 Two build details are easy to break:

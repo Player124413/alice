@@ -5,10 +5,21 @@
 // Everything else (files, timing, pacing, events, audio) comes from the same
 // host code the desktop builds use, so gameplay, saves and the campaign
 // behave identically.
+//
+// This file also owns the device-side diagnostics. A phone has no terminal:
+// stdout goes to logcat, which the player cannot read, and a native fault ends
+// the process with no chance to explain itself. So the console is mirrored into
+// a capped log, a fatal error writes the reason together with the tail of that
+// log, and the fault signals write the same file from a signal handler. The
+// launcher offers the result on the next start.
 #include "q_shared.h"
 #include "qcommon.h"
 #include "host.h"
 #include <SDL3/SDL.h>
+
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
 
 // Set from the hidden --library-dir switch that AliceActivity passes through
 // SDLActivity.getArguments(). Android extracts or maps the shared objects in
@@ -18,6 +29,18 @@ static char library_dir[1024];
 // The profile directory is writable and survives updates, which makes it the
 // right place for a crash report the launcher can offer to share.
 static char profile_dir[1024];
+static char crash_path[1200];
+static char log_path[1200];
+
+// The last console output, in a ring, so a fatal error can show what the
+// engine was doing when it stopped.
+#define LOG_RING (32 * 1024)
+#define LOG_LIMIT (4 * 1024 * 1024)
+static char ring[LOG_RING];
+static size_t ring_start;
+static size_t ring_used;
+static int log_fd = -1;
+static long log_written;
 
 void AliceAndroidSetLibraryDir(const char *dir) {
     if (!dir) return;
@@ -27,6 +50,12 @@ void AliceAndroidSetLibraryDir(const char *dir) {
 void AliceAndroidSetProfileDir(const char *dir) {
     if (!dir) return;
     SDL_strlcpy(profile_dir, dir, sizeof(profile_dir));
+    if (SDL_snprintf(crash_path, sizeof(crash_path), "%s/crash.txt", profile_dir)
+        >= (int)sizeof(crash_path))
+        crash_path[0] = 0;
+    if (SDL_snprintf(log_path, sizeof(log_path), "%s/alice.log", profile_dir)
+        >= (int)sizeof(log_path))
+        log_path[0] = 0;
 }
 
 void AliceAndroidLibraryPath(const char *name, char *path, size_t size) {
@@ -34,6 +63,143 @@ void AliceAndroidLibraryPath(const char *name, char *path, size_t size) {
         SDL_snprintf(path, size, "%s/%s", library_dir, name);
     else
         SDL_strlcpy(path, name, size);  // Fall back to the dynamic linker search path.
+}
+
+// ---------------------------------------------------------------- console log
+
+static void ring_put(const char *text, size_t length) {
+    for (size_t i = 0; i < length; ++i) {
+        ring[(ring_start + ring_used) % LOG_RING] = text[i];
+        if (ring_used < LOG_RING) {
+            ++ring_used;
+        } else {
+            ring_start = (ring_start + 1) % LOG_RING;
+        }
+    }
+}
+
+/** Mirrors everything the engine prints into the ring and the log file. */
+void AliceAndroidLog(const char *text) {
+    if (!text || !*text) return;
+    size_t length = SDL_strlen(text);
+    if (length > LOG_RING) {
+        text += length - LOG_RING;
+        length = LOG_RING;
+    }
+    ring_put(text, length);
+    if (!log_path[0]) return;
+    if (log_fd < 0) {
+        log_fd = open(log_path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (log_fd >= 0) log_written = (long)lseek(log_fd, 0, SEEK_END);
+    }
+    if (log_fd < 0) return;
+    ssize_t ignored = write(log_fd, text, length);
+    (void)ignored;
+    log_written += (long)length;
+    if (log_written > LOG_LIMIT) {
+        // Start a fresh file instead of growing without bound; the previous
+        // run's messages are not needed once the player has moved on.
+        close(log_fd);
+        log_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        log_written = 0;
+    }
+}
+
+void AliceAndroidCrash(const char *message) {
+    if (!crash_path[0] || !message) return;
+    SDL_IOStream *file = SDL_IOFromFile(crash_path, "wb");
+    if (!file) return;
+    SDL_WriteIO(file, message, SDL_strlen(message));
+    static const char divider[] = "\n\n--- engine output ---\n";
+    SDL_WriteIO(file, divider, sizeof(divider) - 1);
+    // Written in ring order, oldest first, in at most two pieces.
+    size_t first = ring_start + ring_used <= LOG_RING ? ring_used : LOG_RING - ring_start;
+    SDL_WriteIO(file, ring + ring_start, first);
+    if (first < ring_used) SDL_WriteIO(file, ring, ring_used - first);
+    static const char end[] = "\n--- end ---\n";
+    SDL_WriteIO(file, end, sizeof(end) - 1);
+    SDL_CloseIO(file);
+    ring_used = 0;
+    ring_start = 0;
+}
+
+// ------------------------------------------------------------ fault handling
+
+// Everything below runs inside a signal handler: no allocation, no stdio, no
+// SDL. Only open/write/close and a hand-rolled number formatter.
+
+static size_t put_text(char *out, size_t at, const char *text) {
+    while (*text) out[at++] = *text++;
+    return at;
+}
+
+static size_t put_unsigned(char *out, size_t at, unsigned long value, int base) {
+    char digits[24];
+    int count = 0;
+    do {
+        digits[count++] = "0123456789abcdef"[value % (unsigned)base];
+        value /= (unsigned)base;
+    } while (value);
+    while (count) out[at++] = digits[--count];
+    return at;
+}
+
+static const char *signal_name(int sig) {
+    switch (sig) {
+        case SIGSEGV: return "SIGSEGV";
+        case SIGBUS: return "SIGBUS";
+        case SIGILL: return "SIGILL";
+        case SIGFPE: return "SIGFPE";
+        case SIGABRT: return "SIGABRT";
+        default: return "signal";
+    }
+}
+
+static void fault_handler(int sig, siginfo_t *info, void *context) {
+    (void)context;
+    if (crash_path[0]) {
+        int fd = open(crash_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd >= 0) {
+            char header[192];
+            size_t at = 0;
+            at = put_text(header, at, "Fatal ");
+            at = put_text(header, at, signal_name(sig));
+            at = put_text(header, at, " (");
+            at = put_unsigned(header, at, (unsigned long)sig, 10);
+            at = put_text(header, at, ")");
+            if (info) {
+                at = put_text(header, at, " at address 0x");
+                at = put_unsigned(header, at, (unsigned long)(size_t)info->si_addr, 16);
+            }
+            at = put_text(header, at, "\n\n--- engine output ---\n");
+            ssize_t ignored = write(fd, header, at);
+            (void)ignored;
+            size_t first = ring_start + ring_used <= LOG_RING ? ring_used : LOG_RING - ring_start;
+            if (first) {
+                ignored = write(fd, ring + ring_start, first);
+                if (first < ring_used) ignored = write(fd, ring, ring_used - first);
+            }
+            static const char end[] = "\n--- end ---\n";
+            ignored = write(fd, end, sizeof(end) - 1);
+            close(fd);
+        }
+    }
+    // Let the default handler produce the usual tombstone and process death.
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void AliceAndroidInstallFaultHandlers(void) {
+    static bool installed;
+    if (installed) return;
+    installed = true;
+    struct sigaction action;
+    SDL_memset(&action, 0, sizeof(action));
+    action.sa_sigaction = fault_handler;
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&action.sa_mask);
+    int signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    for (size_t i = 0; i < SDL_arraysize(signals); ++i) sigaction(signals[i], &action, NULL);
 }
 
 void AliceAndroidHints(void) {
@@ -54,14 +220,6 @@ void AliceAndroidHints(void) {
     // Touch and keyboard both feed the game; the overlay handles gestures.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+    AliceAndroidInstallFaultHandlers();
 }
 
-void AliceAndroidCrash(const char *message) {
-    if (!profile_dir[0] || !message) return;
-    char path[1200];
-    if (SDL_snprintf(path, sizeof(path), "%s/crash.txt", profile_dir) >= (int)sizeof(path)) return;
-    SDL_IOStream *file = SDL_IOFromFile(path, "wb");
-    if (!file) return;
-    SDL_WriteIO(file, message, SDL_strlen(message));
-    SDL_CloseIO(file);
-}
