@@ -10,6 +10,19 @@ set(ANDROID_MIN_API 21)
 set(ALICE_ANDROID_ABIS "armeabi-v7a;arm64-v8a;x86;x86_64" CACHE STRING
     "ABIs to build when invoked through Gradle")
 
+# The port's own Settings layout include (native/port/settings.inc) uses
+# lambdas, auto and std::vector, which the desktop build gets away with as GNU
+# extensions in C++98 mode. The NDK's Clang rejects them, so build the four
+# targets that contain C++ with real C++11. That is the smallest standard that
+# covers the port code; it still accepts the register and throw() forms the
+# recovered sources use, unlike C++17.
+foreach(target IN ITEMS engine game client alice)
+  set_target_properties(${target} PROPERTIES
+    CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS ON)
+endforeach()
+
 # The NDK turns -Wformat-security into an error for every translation unit.
 # The recovered sources are clean after overlays/port/41-format-strings.patch,
 # but a helper that forwards a buffer into a printf-family call is common in
