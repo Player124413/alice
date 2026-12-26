@@ -53,7 +53,7 @@ public final class DataLayoutTest {
     public void unknownFolderFallsBackToAPlainCopy() {
         assertEquals(DataLayout.Kind.ROOT, DataLayout.decide(null, null));
         assertEquals(DataLayout.Kind.ROOT, decide("Downloads", "readme.txt"));
-        assertEquals(DataLayout.Kind.ROOT, decide("Games", Collections.<String>emptyList()));
+        assertEquals(DataLayout.Kind.ROOT, DataLayout.decide("Games", Collections.<String>emptyList()));
     }
 
     @Test
