@@ -1,0 +1,123 @@
+plugins {
+    id 'com.android.application'
+}
+
+// SDL's Java glue (SDLActivity and friends) is not vendored here: the same
+// pinned release the native build fetches is unpacked into the build directory
+// and compiled from there. Keep the version and hash in sync with
+// native/cmake/AndroidDeps.cmake.
+def sdlVersion = '3.4.18'
+def sdlSha256 = '9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3'
+def sdlUrl = "https://github.com/libsdl-org/SDL/releases/download/release-${sdlVersion}/SDL3-${sdlVersion}.tar.gz"
+
+def abiList = (project.findProperty('aliceAbis') ?: 'armeabi-v7a,arm64-v8a')
+        .split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+
+android {
+    namespace 'dev.banteg.alice'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'dev.banteg.alice'
+        minSdk 21
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        resourceConfigurations += ['en']
+        externalNativeBuild {
+            cmake {
+                // The port is C and C++98; the static libc++ keeps the two game
+                // modules independent of a shared runtime inside the APK.
+                arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-21'
+                targets 'alice', 'game', 'client'
+                abiFilters(*abiList)
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            jniDebuggable true
+        }
+        release {
+            minifyEnabled false
+            // Debug signing keeps local and CI builds installable; a private
+            // release should be signed with the player's own key.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('../../native/CMakeLists.txt')
+            version '3.22.1+'
+        }
+    }
+
+    sourceSets {
+        main {
+            // Unpacked by fetchSdlJava below.
+            java.srcDir new File(project.buildDir, 'sdl-java')
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            // Game and client modules are dlopen()ed from the native library
+            // directory, so they must be real files in the APK.
+            useLegacyPackaging true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+// Unpack SDLActivity.java and the rest of SDL's Android Java glue.
+tasks.register('fetchSdlJava') {
+    def outputDir = new File(project.buildDir, 'sdl-java')
+    def marker = new File(outputDir, 'org/libsdl/app/SDLActivity.java')
+    outputs.dir(outputDir)
+    doLast {
+        if (marker.exists()) return
+        def cache = new File(gradle.gradleUserHomeDir, "caches/alice/SDL3-${sdlVersion}.tar.gz")
+        if (!cache.exists()) {
+            cache.parentFile.mkdirs()
+            logger.lifecycle("Downloading ${sdlUrl}")
+            new URL(sdlUrl).withInputStream { input ->
+                cache.withOutputStream { output -> output << input }
+            }
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        cache.withInputStream { stream ->
+            def buffer = new byte[1 << 20]
+            int read
+            while ((read = stream.read(buffer)) > 0) digest.update(buffer, 0, read)
+        }
+        def actual = digest.digest().collect { String.format('%02x', it) }.join()
+        if (actual != sdlSha256) {
+            throw new GradleException("SDL archive hash ${actual} does not match ${sdlSha256}")
+        }
+        outputDir.mkdirs()
+        copy {
+            from tarTree(cache)
+            include "SDL3-${sdlVersion}/android-project/app/src/main/java/**"
+            eachFile { details ->
+                details.path = details.path.replaceFirst(
+                        "^SDL3-${sdlVersion}/android-project/app/src/main/java/", '')
+            }
+            includeEmptyDirs = false
+            into outputDir
+        }
+        if (!marker.exists()) throw new GradleException('SDLActivity.java was not extracted')
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn 'fetchSdlJava' }
