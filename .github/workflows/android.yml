@@ -84,6 +84,48 @@ jobs:
             exit "$status"
           fi
 
+      - name: Verify the APKs
+        working-directory: android
+        run: |
+          set -o pipefail
+          AAPT2="$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2"
+          fail=0
+          note() { echo "::error title=APK check::$1"; fail=1; }
+
+          mapfile -t apks < <(ls app/build/outputs/apk/debug/*.apk \
+                                  app/build/outputs/apk/release/*.apk 2>/dev/null)
+          echo "APKs: ${#apks[@]} ${apks[*]}"
+          # One APK per build type, each carrying both ABIs.
+          [ "${#apks[@]}" -eq 2 ] || note "expected 2 APKs, found ${#apks[@]}"
+
+          for apk in "${apks[@]}"; do
+            echo "== $apk ($(stat -c %s "$apk") bytes)"
+            entries=$(unzip -Z1 "$apk")
+            for abi in armeabi-v7a arm64-v8a; do
+              for lib in alice SDL3 game client c++_shared; do
+                echo "$entries" | grep -qx "lib/$abi/lib$lib.so" \
+                  || note "$apk: missing lib/$abi/lib$lib.so"
+              done
+            done
+            for entry in classes.dex AndroidManifest.xml resources.arsc; do
+              echo "$entries" | grep -qx "$entry" || note "$apk: missing $entry"
+            done
+
+            badging=$("$AAPT2" dump badging "$apk")
+            echo "$badging" | grep -q "package: name='dev.banteg.alice'" \
+              || note "$apk: unexpected package name"
+            echo "$badging" | grep -q "sdkVersion:'21'" || note "$apk: unexpected minSdk"
+            for abi in armeabi-v7a arm64-v8a; do
+              echo "$badging" | grep -q "'$abi'" || note "$apk: native-code lacks $abi"
+            done
+            if echo "$badging" | grep -q 'application-debuggable'; then dbg=1; else dbg=0; fi
+            case "$apk" in
+              *debug*)   [ "$dbg" = 1 ] || note "$apk: debug build is not debuggable" ;;
+              *release*) [ "$dbg" = 0 ] || note "$apk: release build is debuggable" ;;
+            esac
+          done
+          exit "$fail"
+
       - name: Upload build logs
         if: always()
         uses: actions/upload-artifact@v4
