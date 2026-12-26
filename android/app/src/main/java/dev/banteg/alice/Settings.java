@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 
+import java.io.File;
+
 /**
  * Player choices the launcher owns. The engine archives its own cvars in the
  * profile; this file only holds what has to exist before the engine starts and
@@ -113,7 +115,9 @@ public final class Settings {
     /** Extra engine commands from the launcher, one per "+set" pair. */
     public Bundle engineArguments(Context context) {
         Bundle bundle = new Bundle();
-        String data = gameDataDir(context);
+        // The engine wants the directory that holds base/, which is not always
+        // the imported one: a picked base or bin folder is copied one level down.
+        String data = GameData.root(new File(gameDataDir(context))).getAbsolutePath();
         String profile = profileDir(context);
         int fps = FPS_TARGETS[fpsTarget()];
         bundle.putString("data", data);

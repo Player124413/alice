@@ -69,9 +69,11 @@ jobs:
         working-directory: android
         run: |
           set +e
+          # testDebugUnitTest covers the import layout decision on the JVM, so a
+          # regression there fails before the NDK ever links.
           gradle --no-daemon --stacktrace \
             -PaliceAbis=armeabi-v7a,arm64-v8a \
-            assembleDebug assembleRelease 2>&1 | tee build.log
+            testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee build.log
           status=${PIPESTATUS[0]}
           set -e
           if [ "$status" -ne 0 ]; then

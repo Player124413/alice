@@ -29,6 +29,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -200,8 +201,11 @@ public class LauncherActivity extends Activity {
     private void refreshData() {
         GameData.Edition edition = GameData.detect(dataDir);
         if (edition == GameData.Edition.MISSING) {
-            dataStatus.setText("No game data imported.\nTap Import folder and choose your Alice "
-                    + "installation (the folder containing base/pak0.pk3, or its bin folder).");
+            String entries = join(topLevel(dataDir, 8), ", ");
+            dataStatus.setText("No game data imported."
+                    + (entries.isEmpty() ? "" : "\nFound in " + dataDir.getName() + ": " + entries)
+                    + "\nTap Import folder and choose your Alice installation — the folder holding "
+                    + "base/ or bin/, or the base folder itself.");
             play.setEnabled(false);
             play.setAlpha(0.45f);
             return;
@@ -221,6 +225,28 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    /**
+     * Explains a failed import: what was picked, what the picker returned and
+     * how much reached app storage. A provider that hands back nothing is the
+     * most common reason a folder "with pak0.pk3 in it" imports empty.
+     */
+    private String describeFailure(String message, String picked, String listing, int files, long bytes) {
+        StringBuilder text = new StringBuilder(message == null
+                ? "The folder is not a complete Alice installation."
+                : message);
+        text.append("\n\nPicked: ").append(picked);
+        if (!listing.isEmpty()) text.append(" (").append(listing).append(')');
+        text.append("\nCopied: ").append(files).append(" files, ").append(megabytes(bytes));
+        if (files == 0) {
+            text.append("\n\nThe document provider returned nothing to copy. Open the folder once in "
+                    + "the device's Files app and import again, or move the installation to internal "
+                    + "storage.");
+        }
+        text.append("\n\nPick the installation folder that contains base/ or bin/, or the base or bin "
+                + "folder itself; all three are accepted.");
+        return text.toString();
+    }
+
     // String.join() is API 26; the launcher supports API 21.
     private static String join(List<String> values, String separator) {
         StringBuilder text = new StringBuilder();
@@ -229,6 +255,21 @@ public class LauncherActivity extends Activity {
             text.append(values.get(i));
         }
         return text.toString();
+    }
+
+    private static List<String> topLevel(File directory, int limit) {
+        List<String> names = new ArrayList<>();
+        File[] children = directory.listFiles();
+        if (children == null) return names;
+        java.util.Arrays.sort(children);
+        for (File child : children) {
+            if (names.size() >= limit) {
+                names.add("…");
+                break;
+            }
+            names.add(child.getName());
+        }
+        return names;
     }
 
     private static String megabytes(long bytes) {
@@ -323,10 +364,16 @@ public class LauncherActivity extends Activity {
             }
             final boolean success = ok;
             final String message = error;
+            final int files = GameData.countFiles(target);
+            final long bytes = GameData.size(target);
+            final String picked = GameData.pickedName(this, tree);
+            final String listing = join(GameData.listing(this, tree, 8), ", ");
             main.post(() -> {
                 if (dialog.isShowing()) dialog.dismiss();
                 if (success) {
-                    settings.setGameDataDir(target.getAbsolutePath());
+                    // Store the directory that actually holds base/: a picked
+                    // base or bin folder lands one level down after the import.
+                    settings.setGameDataDir(GameData.root(target).getAbsolutePath());
                     refreshData();
                     Toast.makeText(this, "Game data imported", Toast.LENGTH_SHORT).show();
                 } else {
@@ -334,9 +381,7 @@ public class LauncherActivity extends Activity {
                     refreshData();
                     new AlertDialog.Builder(this)
                             .setTitle("Import failed")
-                            .setMessage(message == null ? "The folder is not a complete Alice installation."
-                                    : message + "\n\nChoose the installation folder that contains "
-                                    + "base/pak0.pk3 or bin/base/pak0.pk3.")
+                            .setMessage(describeFailure(message, picked, listing, files, bytes))
                             .setPositiveButton("OK", null)
                             .show();
                 }

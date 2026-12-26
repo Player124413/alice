@@ -7,13 +7,16 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.StatFs;
 import android.provider.DocumentsContract;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Copies a player's own Alice installation into app storage.
@@ -36,6 +39,11 @@ public final class GameData {
             "base/INT/newgame2.urc", "base/INT/loadsave2.urc", "base/INT/controls2.urc",
             "base/INT/quit2.urc", "base/INT/legalplate.tga",
     };
+
+    private static final String TAG = "AliceData";
+    /** How deep a picked tree is searched for base/pak0.pk3 after the copy. */
+    private static final int SEARCH_DEPTH = 3;
+    private static final int SEARCH_DIRS = 256;
 
     public enum Edition { MISSING, DISC_2000, WINDOWS_2011 }
 
@@ -60,18 +68,118 @@ public final class GameData {
 
     /** Root that should be passed as --data; the engine detects bin/ itself. */
     public static File root(File imported) {
+        return resolve(imported);
+    }
+
+    /** Edition of a directory that holds base/ or bin/base/ directly. */
+    private static Edition exact(File directory) {
+        if (directory == null || !directory.isDirectory()) return Edition.MISSING;
+        if (new File(directory, "base/pak0.pk3").isFile()) return Edition.DISC_2000;
+        if (new File(directory, "bin/base/pak0.pk3").isFile()) return Edition.WINDOWS_2011;
+        return Edition.MISSING;
+    }
+
+    /**
+     * The imported directory, or the installation inside it.
+     *
+     * A player who picks the game's own folder, or a copy that kept the
+     * installer's nesting, still ends up with the paks two or three levels
+     * below the import directory. Looking for them is cheaper than asking the
+     * player to pick again, and it keeps --data pointing at the directory the
+     * engine actually wants.
+     */
+    public static File resolve(File imported) {
+        if (imported == null || !imported.isDirectory()) return imported;
+        if (exact(imported) != Edition.MISSING) return imported;
+        List<File> level = new ArrayList<>();
+        level.add(imported);
+        int visited = 0;
+        for (int depth = 0; depth < SEARCH_DEPTH && !level.isEmpty(); depth++) {
+            List<File> next = new ArrayList<>();
+            for (File directory : level) {
+                File[] children = directory.listFiles();
+                if (children == null) continue;
+                for (File child : children) {
+                    if (!child.isDirectory() || child.getName().startsWith(".")) continue;
+                    if (++visited > SEARCH_DIRS) {
+                        Log.w(TAG, "Giving up the search under " + imported + " after " + SEARCH_DIRS + " folders");
+                        return imported;
+                    }
+                    if (exact(child) != Edition.MISSING) {
+                        Log.i(TAG, "Game data found in " + child + ", not in " + imported);
+                        return child;
+                    }
+                    next.add(child);
+                }
+            }
+            level = next;
+        }
         return imported;
     }
 
     public static Edition detect(File imported) {
-        if (imported == null || !imported.isDirectory()) return Edition.MISSING;
-        if (new File(imported, "base/pak0.pk3").isFile()) return Edition.DISC_2000;
-        if (new File(imported, "bin/base/pak0.pk3").isFile()) return Edition.WINDOWS_2011;
-        return Edition.MISSING;
+        return exact(resolve(imported));
     }
 
     private static File baseDir(File imported) {
-        return detect(imported) == Edition.WINDOWS_2011 ? new File(imported, "bin") : imported;
+        File root = resolve(imported);
+        return exact(root) == Edition.WINDOWS_2011 ? new File(root, "bin") : root;
+    }
+
+    /** How many files the import wrote, for the failure message. */
+    public static int countFiles(File root) {
+        File[] files = root == null ? null : root.listFiles();
+        if (files == null) return 0;
+        int total = 0;
+        for (File file : files) total += file.isDirectory() ? countFiles(file) : 1;
+        return total;
+    }
+
+    /** Display name of the picked folder, as the picker shows it. */
+    public static String pickedName(Context context, Uri tree) {
+        try {
+            Uri root = DocumentsContract.buildDocumentUriUsingTree(
+                    tree, DocumentsContract.getTreeDocumentId(tree));
+            String name = childName(context.getContentResolver(), root);
+            return name == null || name.isEmpty() ? "?" : name;
+        } catch (RuntimeException e) {
+            return "?";
+        }
+    }
+
+    /** Direct children of the picked folder, for the failure message. */
+    public static List<String> listing(Context context, Uri tree, int limit) {
+        List<String> names = new ArrayList<>();
+        try {
+            ContentResolver resolver = context.getContentResolver();
+            Uri root = DocumentsContract.buildDocumentUriUsingTree(
+                    tree, DocumentsContract.getTreeDocumentId(tree));
+            for (String id : children(resolver, root)) {
+                if (names.size() >= limit) {
+                    names.add("…");
+                    break;
+                }
+                Uri child = DocumentsContract.buildDocumentUriUsingTree(root, id);
+                String name = childName(resolver, child);
+                if (name != null && !name.isEmpty()) names.add(name);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot list the picked folder", e);
+        }
+        return names;
+    }
+
+    /** Where the picked folder has to be copied, decided from its name and contents. */
+    public static DataLayout.Kind layout(ContentResolver resolver, Uri rootDocument) {
+        String name = childName(resolver, rootDocument);
+        Set<String> names = new LinkedHashSet<>();
+        for (String id : children(resolver, rootDocument)) {
+            String child = childName(resolver, DocumentsContract.buildDocumentUriUsingTree(rootDocument, id));
+            if (child != null) names.add(child);
+        }
+        DataLayout.Kind kind = DataLayout.decide(name, names);
+        Log.i(TAG, "Picked '" + name + "' with " + names + " -> " + kind);
+        return kind;
     }
 
     public static List<String> missing(File imported) {
@@ -157,8 +265,12 @@ public final class GameData {
         List<String> ids = new ArrayList<>();
         String[] projection = {DocumentsContract.Document.COLUMN_DOCUMENT_ID};
         try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
-            while (cursor != null && cursor.moveToNext()) ids.add(cursor.getString(0));
-        } catch (RuntimeException ignored) {
+            while (cursor != null && cursor.moveToNext()) {
+                String id = cursor.getString(0);
+                if (id != null && !id.isEmpty()) ids.add(id);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot list " + document, e);
             return new String[0];
         }
         return ids.toArray(new String[0]);
@@ -176,14 +288,23 @@ public final class GameData {
         return false;
     }
 
-    /** Recursive copy of the picked folder into {@code destination}. */
+    /**
+     * Recursive copy of the picked folder into {@code destination}.
+     *
+     * The tree lands in the subdirectory {@link DataLayout} asks for, so picking
+     * the base folder, the bin folder or the installation root all end up as
+     * the layout the engine validates.
+     */
     public static long importTree(Context context, Uri tree, File destination, Progress progress)
             throws IOException {
         ContentResolver resolver = context.getContentResolver();
         Uri rootDocument = DocumentsContract.buildDocumentUriUsingTree(
                 tree, DocumentsContract.getTreeDocumentId(tree));
+        DataLayout.Kind kind = layout(resolver, rootDocument);
+        File target = kind.prefix.isEmpty() ? destination : new File(destination, kind.prefix);
+        Log.i(TAG, "Importing into " + target);
         long[] copied = new long[1];
-        copyDirectory(resolver, rootDocument, destination, progress, copied);
+        copyDirectory(resolver, rootDocument, target, progress, copied);
         return copied[0];
     }
 

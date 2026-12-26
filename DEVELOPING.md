@@ -60,6 +60,10 @@ Gradle drives CMake from [`native/CMakeLists.txt`](native/CMakeLists.txt); the A
 
 Game data is not bundled. The launcher copies the player's own installation into app storage once, because Android's document providers do not expose a path a native engine can `open()`. The engine then finds `base/pak0.pk3` or `bin/base/pak0.pk3` inside that copy, exactly as on the desktop.
 
+The picker only returns one folder and players pick whichever one they see first, so the import accepts all three shapes. [`DataLayout`](android/app/src/main/java/dev/banteg/alice/DataLayout.java) decides from the picked folder's name and direct children where the copy lands: the installation root (it contains `base/` or `bin/`) is copied as is, a folder named `base`, or one that holds `pak0.pk3` directly, is copied into `base/`, and a folder named `bin` is copied into `bin/`. Picking `base` therefore produces `gamedata/base/pak0.pk3`, not `gamedata/pak0.pk3`. If the paks still end up nested — a copy that kept the installer's own folder — [`GameData.resolve`](android/app/src/main/java/dev/banteg/alice/GameData.java) looks three levels down and `--data` points at the directory it finds. A failed import reports the picked name, the entries the provider returned and how many files reached app storage, because a provider that hands back nothing is the usual reason a folder "with `pak0.pk3` in it" imports empty.
+
+The layout decision is plain Java and [`DataLayoutTest`](android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java) covers it with `just android-jvm-test` (or `gradle testDebugUnitTest`); CI runs it before the NDK build.
+
 Two build details are easy to break:
 
 - SDL must be a shared library and `getLibraries()` must list `SDL3` **before** the app library. `SDLActivity` dlopens the last entry and looks for `SDL_main` there, while the JNI glue lives in `libSDL3.so`.

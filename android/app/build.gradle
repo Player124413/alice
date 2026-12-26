@@ -127,3 +127,9 @@ tasks.register('fetchSdlJava') {
 }
 
 tasks.named('preBuild').configure { dependsOn 'fetchSdlJava' }
+
+dependencies {
+    // DataLayout, the import layout decision, is plain Java so a JVM test can
+    // cover the folders players actually pick: see src/test/java.
+    testImplementation 'junit:junit:4.13.2'
+}

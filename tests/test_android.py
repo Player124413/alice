@@ -48,6 +48,44 @@ class AndroidBuildShapeTests(unittest.TestCase):
         self.assertIn("--library-dir", activity)
         self.assertIn("nativeLibraryDir", activity)
 
+    def test_import_accepts_the_base_and_bin_folders(self):
+        """Players pick the base folder, not the folder that holds it.
+
+        The copy has to land in gamedata/base (or gamedata/bin) rather than
+        straight in gamedata, or the engine's base/pak0.pk3 check fails on a
+        folder that clearly contains pak0.pk3.
+        """
+        java = ROOT / "android/app/src/main/java/dev/banteg/alice"
+        data = (java / "GameData.java").read_text()
+        layout = (java / "DataLayout.java").read_text()
+        self.assertIn("DataLayout.Kind kind = layout(resolver, rootDocument)", data)
+        self.assertIn("kind.prefix.isEmpty() ? destination : new File(destination, kind.prefix)", data)
+        self.assertIn('BASE("base")', layout)
+        self.assertIn('BIN("bin")', layout)
+        # A picked base/bin folder ends up one level down, so --data must point
+        # at the directory that holds base/, not at the import root.
+        settings = (java / "Settings.java").read_text()
+        self.assertIn("GameData.root(new File(gameDataDir(context)))", settings)
+        self.assertIn("GameData.root(target).getAbsolutePath()",
+                      (java / "LauncherActivity.java").read_text())
+
+    def test_nested_installations_are_resolved(self):
+        data = (
+            ROOT / "android/app/src/main/java/dev/banteg/alice/GameData.java"
+        ).read_text()
+        self.assertIn("SEARCH_DEPTH = 3", data)
+        self.assertIn("public static File resolve(File imported)", data)
+        self.assertIn("return exact(resolve(imported));", data)
+
+    def test_launcher_logic_has_a_jvm_test(self):
+        gradle = (ROOT / "android" / "app" / "build.gradle").read_text()
+        self.assertIn("testImplementation 'junit:junit", gradle)
+        self.assertTrue(
+            (ROOT / "android/app/src/test/java/dev/banteg/alice/DataLayoutTest.java").is_file()
+        )
+        workflow = (ROOT / ".github/workflows/android.yml").read_text()
+        self.assertIn("testDebugUnitTest", workflow)
+
     def test_manifest_requires_no_network_permission(self):
         manifest = (ROOT / "android/app/src/main/AndroidManifest.xml").read_text()
         self.assertNotIn("android.permission.INTERNET", manifest)

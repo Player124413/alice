@@ -43,6 +43,10 @@ android-release abis="armeabi-v7a,arm64-v8a":
 android-test:
     ./tools/android_test.sh
 
+# JVM tests for the launcher's import layout. Needs the Android SDK.
+android-jvm-test:
+    cd android && gradle testDebugUnitTest
+
 # Install on a connected device and start the launcher.
 android-install:
     adb install -r android/app/build/outputs/apk/debug/app-debug.apk
